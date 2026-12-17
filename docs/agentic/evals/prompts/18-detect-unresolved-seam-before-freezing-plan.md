@@ -3,7 +3,7 @@
 ## Source
 
 - planner self-check and seam gate in [`docs/agentic/plan-authoring-standard.md`](../../plan-authoring-standard.md)
-- Priority 4 anti-patterns in [`docs/agentic/historical-plan-corpus-review.md`](../../historical-plan-corpus-review.md)
+- [Historical ownership and testing lessons](../../historical-plan-corpus-review.md)
 
 ## Intent
 

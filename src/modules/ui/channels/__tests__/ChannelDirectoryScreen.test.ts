@@ -27,7 +27,7 @@ describe('ChannelDirectoryScreen', () => {
                 getLastLoadOutcome: (): ReturnType<ChannelDirectoryPorts['manager']['getLastLoadOutcome']> => ({ kind: 'readable', generation: 1, revision: 1, channelCount: channels.length }),
                 getStructuralBase: (): ReturnType<ChannelDirectoryPorts['manager']['getStructuralBase']> => ({ generation: 1, revision: 1 }), getAllChannels: (): ChannelConfig[] => channels,
                 tryReplaceAllChannels: jest.fn(async (next: ChannelConfig[]) => { channels = next; return { kind: 'committed' as const, value: undefined, revision: 2, pointerWarning: false }; }),
-                resolveChannelContent: jest.fn(async (id: string) => ({ channelId: id, channelSnapshot: channel(id), resolvedAt: 1, items: [], orderedItems: [], totalDurationMs: 0 })),
+                resolveChannelContent: jest.fn(async (id: string) => ({ channelId: id, channelSnapshot: channel(id), resolvedAt: 1, items: [], totalDurationMs: 0 })),
             },
             navigation: {
                 registerFocusable: jest.fn(), unregisterFocusable: jest.fn(), setFocus: jest.fn(), getFocusedElement: jest.fn((): null => null),

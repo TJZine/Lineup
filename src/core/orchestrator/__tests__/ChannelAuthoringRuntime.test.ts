@@ -42,7 +42,7 @@ function setup(resolvedItems: ResolvedContentItem[]): Harness {
         getChannel: jest.fn(() => saved),
         resolveChannelContent: jest.fn(async (): Promise<ResolvedChannelContent> => ({
             channelId: saved.id, channelSnapshot: saved, items: resolvedItems,
-            orderedItems: resolvedItems, totalDurationMs: resolvedItems.reduce((sum, current) => sum + current.durationMs, 0),
+            totalDurationMs: resolvedItems.reduce((sum, current) => sum + current.durationMs, 0),
             resolvedAt: Date.now(),
         })),
     };
@@ -194,7 +194,7 @@ describe('authored channel runtime effects', () => {
         const first = f.orchestrator.refreshAfterSave({ previous: saved, saved, programmingChanged: true });
         await f.orchestrator.refreshAfterSave({ previous: saved, saved, programmingChanged: true });
         resolveOld({ channelId: saved.id, channelSnapshot: saved,
-            items: [item('a', 10_000), item('old', 20_000)], orderedItems: [], totalDurationMs: 30_000,
+            items: [item('a', 10_000), item('old', 20_000)], totalDurationMs: 30_000,
             resolvedAt: Date.now() });
         await first;
         jest.setSystemTime(1_010_000);
@@ -206,7 +206,7 @@ describe('authored channel runtime effects', () => {
     it('reports stale resolution as a post-commit effect failure without replacing playback', async () => {
         const f = setup([item('a', 10_000)]);
         f.manager.resolveChannelContent.mockResolvedValueOnce({ channelId: saved.id, channelSnapshot: saved,
-            items: [item('a', 10_000)], orderedItems: [], totalDurationMs: 10_000,
+            items: [item('a', 10_000)], totalDurationMs: 10_000,
             resolvedAt: Date.now(), isStale: true });
         await expect(f.orchestrator.refreshAfterSave({ previous: saved, saved, programmingChanged: true }))
             .rejects.toThrow('could not be confirmed');

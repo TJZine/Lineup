@@ -47,8 +47,6 @@ const createSnapshot = (
     previewStatus: 'idle',
     review: null,
     reviewError: null,
-    previewDeltas: {},
-    previewDeltaExpiresAtMs: 0,
     recordApplied: true,
     setupContext: 'unknown',
     ...overrides,

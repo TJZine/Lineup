@@ -2,7 +2,6 @@
 
 import { PlexAuth, type PlexAuthConfig, type PlexAuthToken } from '../../../modules/plex/auth';
 import { PLEX_TOKEN_HEADER } from '../../../modules/plex/shared/plexUrl';
-import { SelectedServerPersistenceAdapter } from '../../server-selection/SelectedServerPersistenceAdapter';
 import { EpgPreferencesStore } from '../../../modules/settings/EpgPreferencesStore';
 import { ProfileSessionStore } from '../../../modules/settings/ProfileSessionStore';
 import {
@@ -38,16 +37,6 @@ describe('selected-server auth resume integration', () => {
             accountToken,
             activeToken,
             activeUserId: 'active-user',
-            selectedServerByUserId: {
-                'account-user': { serverId: 'account-server', serverUri: 'http://account-server' },
-                'active-user': { serverId: 'old-active-server', serverUri: 'http://old-active-server' },
-            },
-            deviceKey: {
-                kid: 'device-key',
-                privateKey: 'private-key',
-                createdAt: new Date('2026-01-02T00:00:00Z'),
-                publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'public-x', alg: 'EdDSA' },
-            },
         });
         const firstDiscoveryStarted = createDeferred<() => void>();
         const selectionContext = new PlexDiscoverySelectionContext();
@@ -134,10 +123,6 @@ describe('selected-server auth resume integration', () => {
             }),
         });
         (globalThis as unknown as { fetch: jest.Mock }).fetch = fetchMock;
-        const adapter = new SelectedServerPersistenceAdapter({
-            getCredentialsPort: (): PlexAuth => auth,
-        });
-
         const firstRun = coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
         const releaseFirstDiscovery = await firstDiscoveryStarted.promise;
         expect(releaseFirstDiscovery).toEqual(expect.any(Function));
@@ -150,16 +135,9 @@ describe('selected-server auth resume integration', () => {
         ]);
         const authEvents: boolean[] = [];
         auth.on('authChange', (authenticated) => authEvents.push(authenticated));
-        const persistenceEvidence = adapter.capturePersistenceEvidence();
-        expect(adapter.persistCandidateSelection(
-            persistenceEvidence,
-            'server-1',
-            'http://server-1'
-        )).toEqual({
-            phase: 'candidate',
-            state: 'updated',
-            publicResult: 'updated',
-        });
+        const refreshed = auth.readStoredCredentialsAndClearCorruption();
+        if (refreshed.kind !== 'available') throw new Error('Expected credentials from the first startup.');
+        auth.storeCredentials(refreshed.credentials, { emitAuthChange: false });
         const queuedRun = coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
         expect(setupEventWiring).not.toHaveBeenCalled();
         expect(openServerSelect).not.toHaveBeenCalled();
@@ -204,18 +182,6 @@ describe('selected-server auth resume integration', () => {
                     issuedAt: expect.any(Date),
                 },
                 activeUserId: 'active-user',
-                selectedServerByUserId: {
-                    'account-user': {
-                        serverId: 'account-server', serverUri: 'http://account-server',
-                    },
-                    'active-user': { serverId: 'server-1', serverUri: 'http://server-1' },
-                },
-                deviceKey: {
-                    kid: 'device-key',
-                    privateKey: 'private-key',
-                    createdAt: new Date('2026-01-02T00:00:00Z'),
-                    publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'public-x', alg: 'EdDSA' },
-                },
             },
         });
     });

@@ -66,20 +66,6 @@
     flex: 0 0 auto;
 }
 
-.setup-preview-delta {
-    font-size: var(--channel-setup-font-size-13);
-    font-weight: 600;
-    opacity: 0.9;
-}
-
-.setup-preview-delta.positive {
-    color: var(--color-success);
-}
-
-.setup-preview-delta.negative {
-    color: var(--color-error);
-}
-
 .setup-preview-warning {
     font-size: var(--text-xs);
     color: rgba(255, 196, 0, 0.9);

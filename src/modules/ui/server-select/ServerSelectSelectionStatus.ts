@@ -10,12 +10,6 @@ export function getSelectedServerStatusTone(result: SelectedServerResult): 'succ
 export function getSelectedServerStatusDetail(
     result: SelectedServerResult
 ): string {
-    if (result.persistedSelection === 'skipped_missing_credentials') {
-        return 'Connected, but saved-server preference was not updated because credentials are unavailable.';
-    }
-    if (result.persistedSelection === 'skipped_corrupted_credentials') {
-        return 'Connected, but saved-server preference was not updated because credentials need repair.';
-    }
     if (result.epgRefresh.kind === 'failed') {
         return 'Connected, but guide refresh needs retry.';
     }

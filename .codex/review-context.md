@@ -23,7 +23,7 @@ Generated cache files under `.codex/cache/` are optional aids only and must not 
 - Runtime/platform: webOS-focused Plex virtual channels web application
 - Build/tooling: Node, Vite, TypeScript, Jest, ESLint, Stylelint
 - Package scripts: use `package.json` as command source of truth
-- Node: repo declares `>=22.12.0`; CI also tests Node 22/24 in the code-health branch
+- Node: minimum `22.13.0`, recommended local version in `.nvmrc`. CI tests Node 22 and 24
 - Key risk libraries/areas: Plex integration, TV/D-pad UI, browser/webOS lifecycle, localStorage/persistence, scheduler/channel management
 
 ## Product / Domain

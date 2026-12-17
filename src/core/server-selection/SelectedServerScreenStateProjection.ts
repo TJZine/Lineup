@@ -22,7 +22,7 @@ export class SelectedServerScreenStateProjection {
 
     readAndClean(): SelectedServerScreenState {
         return {
-            selectedServerId: this._store.readSelectedServerIdAndClean(),
+            selectedServerId: this._store.readSelectedServerId() ?? null,
             serverHealth: this._store.readServerHealthMapAndClean(),
         };
     }

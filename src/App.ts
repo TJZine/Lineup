@@ -151,7 +151,6 @@ export class App {
     private readonly _supportReport = new SupportReportStore();
     private _recordedRestoreGeneration = 0;
     private _recordedRestoreTerminalGeneration = 0;
-    private _lifecycleWarningDisposables: IDisposable[] = [];
 
     constructor(options: AppOptions = {}) {
         this._runtimeEngineLoader = options.runtimeEngineLoader ?? createAppRuntimeEngineLoader();
@@ -186,7 +185,6 @@ export class App {
 
             // Wire up lifecycle error events before starting
             this._subscribeToLifecycleErrors();
-            this._subscribeToLifecycleWarnings();
             this._orchestrator.setNowPlayingHandler((toast) => {
                 this._toastPresenter.show(toast);
             });
@@ -266,27 +264,6 @@ export class App {
         return error.userMessage?.trim() || 'Something went wrong.';
     }
 
-    private _subscribeToLifecycleWarnings(): void {
-        if (!this._orchestrator) return;
-        if (this._lifecycleWarningDisposables.length > 0) return;
-
-        this._lifecycleWarningDisposables.push(
-            this._orchestrator.onLifecycleEvent('persistenceWarning', () => {
-                this._toastPresenter.show({ message: 'Some settings could not be saved.', type: 'warning' });
-            }),
-            this._orchestrator.onLifecycleEvent('networkWarning', () => {
-                this._toastPresenter.show({ message: 'Network connection looks unstable.', type: 'warning' });
-            })
-        );
-    }
-
-    private _disposeLifecycleWarningSubscriptions(): void {
-        for (const disposable of this._lifecycleWarningDisposables) {
-            disposable.dispose();
-        }
-        this._lifecycleWarningDisposables = [];
-    }
-
     async shutdown(): Promise<void> {
         this._startupController?.abort(new DOMException('App shutdown', 'AbortError'));
         this._startupController = null;
@@ -303,7 +280,6 @@ export class App {
             this._phaseUnsubscribe();
             this._phaseUnsubscribe = null;
         }
-        this._disposeLifecycleWarningSubscriptions();
 
         this._blockingErrorOverlayPresenter.dispose();
         this._toastPresenter.dispose();

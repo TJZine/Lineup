@@ -4,46 +4,28 @@
  * @module modules/lifecycle/__tests__/AppLifecycle.test
  */
 
-import { AppLifecycle } from '../AppLifecycle';
+import { ChannelManager } from '../../scheduler/channel-manager';
 import {
-    FutureLifecycleStateVersionError,
-    LifecycleStateStore,
-} from '../LifecycleStateStore';
+    createMockContentSource,
+    createMockLibrary,
+    seedDefaultLibrary,
+} from '../../scheduler/channel-manager/__tests__/channel-manager-test-helpers';
+import { AudioSettingsStore } from '../../settings/AudioSettingsStore';
+import { AppLifecycle } from '../AppLifecycle';
 import { LifecycleErrorMessageCatalog } from '../LifecycleErrorMessageCatalog';
-import { NETWORK_CHECK_PROBE_URL, TIMING_CONFIG } from '../constants';
 import { AppErrorCode } from '../../../types/app-errors';
-import { PersistentState } from '../types';
 import type { IAppLifecycle } from '../interfaces';
 import type { PlatformLifecycleService } from '../../../platform';
 import { createDeferred, expectConsoleWarn } from '../../../__tests__/helpers';
 
-const absentState = { kind: 'absent' } as const;
-const loadedState = (state: PersistentState): ReturnType<LifecycleStateStore['load']> => ({
-    kind: 'loaded',
-    state,
-});
-
 describe('AppLifecycle', () => {
     let lifecycle: AppLifecycle;
-    let mockLifecycleStateStore: jest.Mocked<LifecycleStateStore>;
     let mockErrorMessages: jest.Mocked<LifecycleErrorMessageCatalog>;
     let addEventListenerSpy: jest.SpyInstance;
     let removeEventListenerSpy: jest.SpyInstance;
 
     beforeEach(() => {
         jest.useFakeTimers();
-        // Mock LifecycleStateStore
-        mockLifecycleStateStore = {
-            save: jest.fn(),
-            load: jest.fn().mockReturnValue(absentState),
-            clear: jest.fn(),
-            createDefaultState: jest.fn().mockReturnValue({
-                version: 1,
-                userPreferences: { theme: 'dark', volume: 100, subtitleLanguage: null, audioLanguage: null },
-                lastUpdated: Date.now(),
-            }),
-        } as unknown as jest.Mocked<LifecycleStateStore>;
-
         mockErrorMessages = {
             getUserMessage: jest.fn().mockReturnValue('Error'),
         } as jest.Mocked<LifecycleErrorMessageCatalog>;
@@ -66,18 +48,7 @@ describe('AppLifecycle', () => {
             configurable: true,
         });
 
-        // Mock performance.memory
-        Object.defineProperty(performance, 'memory', {
-            value: {
-                usedJSHeapSize: 100 * 1024 * 1024,
-                totalJSHeapSize: 200 * 1024 * 1024,
-                jsHeapSizeLimit: 300 * 1024 * 1024,
-            },
-            writable: true,
-            configurable: true,
-        });
-
-        lifecycle = new AppLifecycle(mockLifecycleStateStore, mockErrorMessages);
+        lifecycle = new AppLifecycle(mockErrorMessages);
     });
 
     afterEach(() => {
@@ -86,92 +57,9 @@ describe('AppLifecycle', () => {
     });
 
     describe('initialization', () => {
-        it('should set phase to initializing then authenticating when no saved state', async () => {
-            mockLifecycleStateStore.load.mockReturnValue(absentState);
-
+        it('transitions to authenticating on initialization', async () => {
             await lifecycle.initialize();
-
             expect(lifecycle.getPhase()).toBe('authenticating');
-        });
-
-        it('should restore state and set phase to authenticating when state exists', async () => {
-            const savedState: PersistentState = {
-                version: 1,
-                userPreferences: { theme: 'dark', volume: 100, subtitleLanguage: null, audioLanguage: null },
-                lastUpdated: Date.now(),
-            };
-            mockLifecycleStateStore.load.mockReturnValue(loadedState(savedState));
-
-            await lifecycle.initialize();
-
-            expect(lifecycle.getPhase()).toBe('authenticating');
-        });
-
-        it('should emit stateRestored event with saved state', async () => {
-            const savedState: PersistentState = {
-                version: 1,
-                userPreferences: { theme: 'dark', volume: 100, subtitleLanguage: null, audioLanguage: null },
-                lastUpdated: Date.now(),
-            };
-            mockLifecycleStateStore.load.mockReturnValue(loadedState(savedState));
-
-            const handler = jest.fn();
-            lifecycle.on('stateRestored', handler);
-
-            await lifecycle.initialize();
-
-            expect(handler).toHaveBeenCalledWith(savedState);
-        });
-
-        it('transitions to authenticating before stateRestored observers run', async () => {
-            const savedState: PersistentState = {
-                version: 1,
-                userPreferences: { theme: 'dark', volume: 100, subtitleLanguage: null, audioLanguage: null },
-                lastUpdated: Date.now(),
-            };
-            mockLifecycleStateStore.load.mockReturnValue(loadedState(savedState));
-
-            const eventOrder: string[] = [];
-            lifecycle.on('phaseChange', ({ from, to }) => {
-                eventOrder.push(`phase:${from}->${to}`);
-            });
-            lifecycle.on('stateRestored', () => {
-                eventOrder.push(`restored:${lifecycle.getPhase()}`);
-            });
-
-            await lifecycle.initialize();
-
-            expect(eventOrder).toEqual([
-                'phase:initializing->authenticating',
-                'restored:authenticating',
-            ]);
-        });
-
-        it('warns once and does not restore state created by a newer version', async () => {
-            mockLifecycleStateStore.load.mockReturnValue({
-                kind: 'future-version',
-                version: 2,
-            });
-            const restored = jest.fn();
-            const warning = jest.fn();
-            lifecycle.on('stateRestored', restored);
-            lifecycle.on('persistenceWarning', warning);
-
-            await lifecycle.initialize();
-            await lifecycle.initialize();
-
-            await expect(lifecycle.saveState()).rejects.toBeInstanceOf(
-                FutureLifecycleStateVersionError
-            );
-            await expect(lifecycle.setPhaseAndWait('loading_data')).resolves.toBe(true);
-
-            expect(restored).not.toHaveBeenCalled();
-            expect(mockLifecycleStateStore.save).not.toHaveBeenCalled();
-            expect(warning).toHaveBeenCalledTimes(1);
-            expect(warning).toHaveBeenCalledWith(expect.objectContaining({
-                message: expect.stringContaining('newer Lineup version'),
-                isQuotaError: false,
-            }));
         });
 
         it('should register visibility listeners', async () => {
@@ -263,35 +151,6 @@ describe('AppLifecycle', () => {
             expect(secondCallback).not.toHaveBeenCalled();
         });
 
-        it('logs final pending-save flush failures during shutdown', async () => {
-            const saveError = new DOMException('Quota exceeded', 'QuotaExceededError');
-            let savePromise: Promise<void> | null = null;
-            mockLifecycleStateStore.save.mockImplementation(() => {
-                throw saveError;
-            });
-            await lifecycle.initialize();
-            lifecycle.onTerminate(() => {
-                savePromise = lifecycle.saveState();
-            });
-            expectConsoleWarn([
-                'Final shutdown flush failed',
-                expect.objectContaining({
-                    subsystem: 'lifecycle',
-                    error: expect.objectContaining({
-                        name: 'QuotaExceededError',
-                        message: 'Quota exceeded',
-                    }),
-                }),
-            ]);
-
-            await lifecycle.shutdown();
-
-            if (savePromise === null) {
-                throw new Error('Expected terminate callback to enqueue saveState');
-            }
-            await expect(savePromise).rejects.toBe(saveError);
-        });
-
         it('keeps relaunch add/remove symmetry and removes the exact same handler', async () => {
             const lifecycleService: PlatformLifecycleService = {
                 bindRelaunch: jest.fn((handler: (event: Event) => void) => {
@@ -302,7 +161,6 @@ describe('AppLifecycle', () => {
                 }),
             };
             const lifecycleWithService = new AppLifecycle(
-                mockLifecycleStateStore,
                 mockErrorMessages,
                 lifecycleService
             );
@@ -327,7 +185,7 @@ describe('AppLifecycle', () => {
             const service: PlatformLifecycleService = {
                 bindRelaunch: jest.fn((handler) => { relaunch.current = handler; return jest.fn(); }),
             };
-            const instance = new AppLifecycle(mockLifecycleStateStore, mockErrorMessages, service);
+            const instance = new AppLifecycle(mockErrorMessages, service);
             const pause = jest.fn();
             const resume = jest.fn();
             instance.onPause(pause);
@@ -349,104 +207,13 @@ describe('AppLifecycle', () => {
         });
     });
 
-    describe('persistence', () => {
-        it('should save state to localStorage', async () => {
-            jest.useFakeTimers();
-            await lifecycle.initialize();
-
-            const savePromise = lifecycle.saveState();
-            jest.advanceTimersByTime(TIMING_CONFIG.SAVE_DEBOUNCE_MS);
-
-            await savePromise;
-
-            expect(mockLifecycleStateStore.save).toHaveBeenCalled();
-        });
-
-        it('keeps saveState pending until the debounced flush persists state', async () => {
-            await lifecycle.initialize();
-
-            let settled = false;
-            const savePromise = lifecycle.saveState().finally(() => {
-                settled = true;
-            });
-
-            expect(settled).toBe(false);
-
-            jest.advanceTimersByTime(TIMING_CONFIG.SAVE_DEBOUNCE_MS - 1);
-            expect(settled).toBe(false);
-
-            jest.advanceTimersByTime(1);
-            await savePromise;
-
-            expect(mockLifecycleStateStore.save).toHaveBeenCalledTimes(1);
-            expect(settled).toBe(true);
-        });
-
-        it('rejects saveState when the debounced persistence flush fails', async () => {
-            const saveError = new DOMException('Quota exceeded', 'QuotaExceededError');
-            mockLifecycleStateStore.save.mockImplementation(() => {
-                throw saveError;
-            });
-            await lifecycle.initialize();
-
-            const savePromise = lifecycle.saveState();
-            jest.advanceTimersByTime(TIMING_CONFIG.SAVE_DEBOUNCE_MS);
-
-            await expect(savePromise).rejects.toBe(saveError);
-        });
-
-        it('rejects saveState with the persistence error even when warning observers throw', async () => {
-            const saveError = new DOMException('Quota exceeded', 'QuotaExceededError');
-            mockLifecycleStateStore.save.mockImplementation(() => {
-                throw saveError;
-            });
-            await lifecycle.initialize();
-            expectConsoleWarn([
-                "[EventEmitter] Handler error for event 'persistenceWarning':",
-                expect.objectContaining({
-                    message: 'observer failed',
-                }),
-            ]);
-            lifecycle.on('persistenceWarning', () => {
-                throw new Error('observer failed');
-            });
-
-            const savePromise = lifecycle.saveState();
-            jest.advanceTimersByTime(TIMING_CONFIG.SAVE_DEBOUNCE_MS);
-
-            await expect(savePromise).rejects.toBe(saveError);
-        });
-
-        it('keeps non-final phase transitions moving when a flush fails', async () => {
-            const saveError = new DOMException('Quota exceeded', 'QuotaExceededError');
-            const persistenceWarning = jest.fn();
-            mockLifecycleStateStore.save.mockImplementation(() => {
-                throw saveError;
-            });
-            await lifecycle.initialize();
-            lifecycle.on('persistenceWarning', persistenceWarning);
-
-            const savePromise = lifecycle.saveState();
-
-            await expect(lifecycle.setPhaseAndWait('loading_data')).resolves.toBe(true);
-            await expect(savePromise).rejects.toBe(saveError);
-
-            expect(lifecycle.getPhase()).toBe('loading_data');
-            expect(persistenceWarning).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    isQuotaError: true,
-                    message: 'Persistent storage quota exceeded; save deferred',
-                })
-            );
-        });
-
+    describe('public surface', () => {
         it('exposes the narrowed lifecycle public seam', () => {
             const lifecyclePublicSurface: Pick<
                 IAppLifecycle,
-                'saveState' | 'getPhase' | 'setPhase' | 'setPhaseAndWait' | 'waitForPendingTransition' | 'on'
+                'getPhase' | 'setPhase' | 'setPhaseAndWait' | 'waitForPendingTransition' | 'on'
             > = lifecycle;
 
-            expect(typeof lifecyclePublicSurface.saveState).toBe('function');
             expect(typeof lifecyclePublicSurface.getPhase).toBe('function');
             expect(typeof lifecyclePublicSurface.setPhase).toBe('function');
             expect(typeof lifecyclePublicSurface.setPhaseAndWait).toBe('function');
@@ -609,36 +376,6 @@ describe('AppLifecycle', () => {
             expect(lifecycle.getPhase()).toBe('backgrounded');
         });
 
-        it('keeps pause callbacks and backgrounding alive when a flush fails', async () => {
-            const saveError = new DOMException('Quota exceeded', 'QuotaExceededError');
-            const pauseCallback = jest.fn();
-            const persistenceWarning = jest.fn();
-            mockLifecycleStateStore.save.mockImplementation(() => {
-                throw saveError;
-            });
-            await lifecycle.initialize();
-            await lifecycle.setPhaseAndWait('loading_data');
-            await lifecycle.setPhaseAndWait('ready');
-            lifecycle.on('persistenceWarning', persistenceWarning);
-            lifecycle.onPause(pauseCallback);
-
-            const savePromise = lifecycle.saveState();
-
-            Object.defineProperty(document, 'hidden', { value: true, configurable: true });
-            document.dispatchEvent(new Event('visibilitychange'));
-            await lifecycle.waitForPendingTransition();
-
-            await expect(savePromise).rejects.toBe(saveError);
-            expect(pauseCallback).toHaveBeenCalledTimes(1);
-            expect(persistenceWarning).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    isQuotaError: true,
-                    message: 'Persistent storage quota exceeded; save deferred',
-                })
-            );
-            expect(lifecycle.getPhase()).toBe('backgrounded');
-        });
-
         it('waits for an earlier visibility transition even when a later transition settles first', async () => {
             await lifecycle.initialize();
             await lifecycle.setPhaseAndWait('loading_data');
@@ -687,18 +424,13 @@ describe('AppLifecycle', () => {
             expect(lifecycle.getPhase()).toBe('ready');
         });
 
-        it('flushes queued persistence before ordered pause and resume callbacks', async () => {
+        it('serializes pause and resume callbacks', async () => {
             await lifecycle.initialize();
             await lifecycle.setPhaseAndWait('loading_data');
             await lifecycle.setPhaseAndWait('ready');
             const pauseWork = createDeferred<void>();
             const calls: string[] = [];
             let lifecycleHold = false;
-            mockLifecycleStateStore.save.mockImplementationOnce((): void => {
-                expect(calls).toEqual([]);
-                calls.push('persist');
-            });
-            const savedState = lifecycle.saveState();
             lifecycle.onPause(async (): Promise<void> => {
                 calls.push('pause-start');
                 await pauseWork.promise;
@@ -714,15 +446,14 @@ describe('AppLifecycle', () => {
             document.dispatchEvent(new Event('visibilitychange'));
             Object.defineProperty(document, 'hidden', { value: false, configurable: true });
             document.dispatchEvent(new Event('visibilitychange'));
-            await savedState;
             await Promise.resolve();
             await Promise.resolve();
-            expect(calls).toEqual(['persist', 'pause-start']);
+            expect(calls).toEqual(['pause-start']);
             expect(lifecycleHold).toBe(false);
 
             pauseWork.resolve();
             await lifecycle.waitForPendingTransition();
-            expect(calls).toEqual(['persist', 'pause-start', 'pause-complete', 'resume']);
+            expect(calls).toEqual(['pause-start', 'pause-complete', 'resume']);
             expect(lifecycleHold).toBe(false);
             expect(lifecycle.getPhase()).toBe('ready');
         });
@@ -824,39 +555,81 @@ describe('AppLifecycle', () => {
         });
     });
 
+    it('restores saved channels and settings from their own stores after restart', async () => {
+        localStorage.clear();
+        const library = createMockLibrary();
+        seedDefaultLibrary(library);
+        const channels = new ChannelManager({ plexLibrary: library });
+        const settings = new AudioSettingsStore();
+        let restarted: ChannelManager | null = null;
+        try {
+            await lifecycle.initialize();
+            await lifecycle.setPhaseAndWait('loading_data');
+            await lifecycle.setPhaseAndWait('ready');
+            const channel = await channels.createChannel({
+                name: 'Saved Channel',
+                contentSource: createMockContentSource(),
+            });
+            channels.setCurrentChannel(channel.id);
+            await channels.flushSaves();
+            expect(settings.writeDtsPassthroughEnabled(true)).toEqual({ ok: true });
+            await lifecycle.shutdown();
+
+            const nextLifecycle = new AppLifecycle(mockErrorMessages);
+            await nextLifecycle.initialize();
+            restarted = new ChannelManager({ plexLibrary: library });
+            await restarted.loadChannels();
+            expect(restarted.getCurrentChannel()).toEqual(expect.objectContaining({
+                id: channel.id,
+                name: 'Saved Channel',
+            }));
+            expect(new AudioSettingsStore().readDtsPassthroughEnabledAndClean()).toBe(true);
+            await nextLifecycle.shutdown();
+        } finally {
+            channels.dispose();
+            restarted?.dispose();
+            localStorage.clear();
+        }
+    });
+
+    it('does not poll or touch legacy lifecycle storage during its lifetime', async () => {
+        const legacyState = '{"version":99,"userPreferences":{"volume":12}}';
+        localStorage.setItem('lineup_app_state', legacyState);
+        const setItem = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        });
+        const originalFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+        const fetchSpy = jest.fn(() => {
+            throw new Error('Unexpected external probe');
+        });
+        Object.defineProperty(globalThis, 'fetch', { value: fetchSpy, configurable: true });
+        try {
+            await lifecycle.initialize();
+            await lifecycle.setPhaseAndWait('loading_data');
+            await lifecycle.setPhaseAndWait('ready');
+            expect(jest.getTimerCount()).toBe(0);
+            jest.advanceTimersByTime(120_000);
+            window.dispatchEvent(new Event('offline'));
+            window.dispatchEvent(new Event('online'));
+            await lifecycle.shutdown();
+            expect(jest.getTimerCount()).toBe(0);
+            expect(setItem).not.toHaveBeenCalled();
+            expect(fetchSpy).not.toHaveBeenCalled();
+            expect(localStorage.getItem('lineup_app_state')).toBe(legacyState);
+        } finally {
+            setItem.mockRestore();
+            if (originalFetch) Object.defineProperty(globalThis, 'fetch', originalFetch);
+            else Reflect.deleteProperty(globalThis, 'fetch');
+            localStorage.removeItem('lineup_app_state');
+        }
+    });
+
     describe('network monitoring', () => {
         it('should detect online status', async () => {
             Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
             await lifecycle.initialize();
 
             expect(lifecycle.isNetworkAvailable()).toBe(true);
-        });
-
-        it('checkNetworkStatus should treat resolved no-cors fetch as available', async () => {
-            const originalFetch = globalThis.fetch;
-            const fetchMock = jest.fn().mockResolvedValue({
-                ok: false,
-                type: 'opaque',
-            });
-            try {
-                (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
-
-                await lifecycle.initialize();
-
-                const result = await lifecycle.checkNetworkStatus();
-                expect(result).toBe(true);
-                expect(lifecycle.isNetworkAvailable()).toBe(true);
-                expect(fetchMock).toHaveBeenCalledWith(
-                    NETWORK_CHECK_PROBE_URL,
-                    expect.objectContaining({
-                        method: 'HEAD',
-                        mode: 'no-cors',
-                        signal: expect.any(AbortSignal),
-                    })
-                );
-            } finally {
-                globalThis.fetch = originalFetch;
-            }
         });
 
         it('should detect offline status', async () => {
@@ -875,29 +648,6 @@ describe('AppLifecycle', () => {
             window.dispatchEvent(new Event('offline'));
 
             expect(handler).toHaveBeenCalledWith({ isAvailable: false });
-        });
-    });
-
-    describe('memory monitoring', () => {
-        it('should return memory usage when API available', async () => {
-            await lifecycle.initialize();
-
-            const usage = lifecycle.getMemoryUsage();
-
-            expect(usage.used).toBeGreaterThan(0);
-            expect(usage.limit).toBeGreaterThan(0);
-            expect(usage.percentage).toBeGreaterThanOrEqual(0);
-        });
-
-        it('should emit clearCaches when cleanup performed', async () => {
-            await lifecycle.initialize();
-
-            const handler = jest.fn();
-            lifecycle.on('clearCaches', handler);
-
-            lifecycle.performMemoryCleanup();
-
-            expect(handler).toHaveBeenCalled();
         });
     });
 

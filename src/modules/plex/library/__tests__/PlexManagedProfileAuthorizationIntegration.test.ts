@@ -191,9 +191,6 @@ describe('managed Plex Home PMS authorization integration', () => {
             accountToken: account,
             activeToken: account,
             activeUserId: account.userId,
-            selectedServerByUserId: {
-                [account.userId]: { serverId: null, serverUri: null },
-            },
         });
 
         let userRequestCount = 0;

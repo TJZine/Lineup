@@ -77,10 +77,6 @@ export type AppShellServerSelectionResultSelectedContract = Assert<
         Extract<AppShellServerSelectionResult, { kind: 'selected' }>,
         {
             kind: 'selected';
-            persistedSelection:
-                | 'updated'
-                | 'skipped_missing_credentials'
-                | 'skipped_corrupted_credentials';
             epgRefresh: EpgScheduleRefreshOutcome;
         }
     >

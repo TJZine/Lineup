@@ -112,20 +112,6 @@ CSS decisions should preserve contrast, focus visibility, reduced-motion behavio
 
 Some accessibility requirements require verification in running surfaces and are not proven by prose alone. Document intent in docs, then verify in the relevant UI work.
 
-## Historical Style Cleanup Artifacts
-
-The 2026-04-18 style cleanup intake surfaces are retired as live cleanup
-control-plane inputs. `STYLE_AUDIT.md` and `STYLE_CLEANUP_CHECKLIST.md` are not
-present in the current workspace, and no current cleanup pass should depend on
-them as required reading, approval gates, or package membership truth.
-
-The retained
-[`active-style-cleanup-package-map.json`](./active-style-cleanup-package-map.json)
-is itself marked retired and exists only as historical context when reconciling
-old style-cleanup references;
-new style work should source current evidence from the owning CSS, UI, and
-design-governance docs instead of reactivating that intake surface.
-
 ## Phase Boundary
 
 This pass is documentation only. It does not change current lint, verify, CI, token, or enforcement behavior.

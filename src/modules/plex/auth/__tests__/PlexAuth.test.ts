@@ -87,15 +87,11 @@ function createAuthData(token: PlexAuthToken): {
     accountToken: PlexAuthToken;
     activeToken: PlexAuthToken;
     activeUserId: string;
-    selectedServerByUserId: Record<string, { serverId: string | null; serverUri: string | null }>;
 } {
     return {
         accountToken: token,
         activeToken: token,
         activeUserId: token.userId,
-        selectedServerByUserId: {
-            [token.userId]: { serverId: null, serverUri: null },
-        },
     };
 }
 
@@ -946,9 +942,6 @@ describe('PlexAuth', () => {
                 accountToken,
                 activeToken: createAuthToken('old-active-token', 'old-active-user'),
                 activeUserId: 'stale-active-user',
-                selectedServerByUserId: {
-                    'stale-active-user': { serverId: 'stale-server', serverUri: 'http://stale' },
-                },
             });
             mockFetchJson({
                 id: 'validated-active-user',
@@ -1201,9 +1194,6 @@ describe('PlexAuth', () => {
                         issuedAt: new Date().toISOString(),
                     },
                     activeUserId: 'user1',
-                    selectedServerByUserId: {
-                        user1: { serverId: null, serverUri: null },
-                    },
                 },
             };
             mockLocalStorage.setItem(
@@ -1317,12 +1307,6 @@ describe('PlexAuth', () => {
                         issuedAt: now.toISOString(),
                     },
                     activeUserId: 'user1',
-                    selectedServerByUserId: {
-                        user1: {
-                            serverId: 'server1',
-                            serverUri: 'https://192.168.1.1:32400',
-                        },
-                    },
                 },
             };
             mockLocalStorage.setItem(
@@ -1338,8 +1322,6 @@ describe('PlexAuth', () => {
             expect(result.credentials.activeToken.token).toBe('test-token');
             expect(result.credentials.activeToken.issuedAt).toBeInstanceOf(Date);
             expect(result.credentials.activeToken.expiresAt).toBeInstanceOf(Date);
-            expect(result.credentials.selectedServerByUserId.user1).toBeDefined();
-            expect(result.credentials.selectedServerByUserId.user1?.serverId).toBe('server1');
         });
 
         it('does not hydrate runtime auth state from storage before an explicit startup write', async () => {
@@ -1368,12 +1350,6 @@ describe('PlexAuth', () => {
                             issuedAt: now.toISOString(),
                         },
                         activeUserId: 'active-user',
-                        selectedServerByUserId: {
-                            'active-user': {
-                                serverId: null,
-                                serverUri: null,
-                            },
-                        },
                     },
                 })
             );
@@ -1385,111 +1361,33 @@ describe('PlexAuth', () => {
             expect(auth.getActiveUserId()).toBeNull();
         });
 
-        it('normalizes malformed persisted deviceKey payloads to null', async () => {
+        it.each([
+            ['absent', undefined],
+            ['valid', {
+                kid: 'device-key-1',
+                privateKey: 'base64url-private-key',
+                createdAt: '2026-04-08T12:00:00.000Z',
+                publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'public-x', alg: 'EdDSA' },
+            }],
+            ['malformed', { publicJwk: { x: 42 } }],
+        ])('loads a version-2 envelope with %s legacy device key metadata', (_label, deviceKey) => {
             const auth = new PlexAuth(mockConfig);
             const token = createAuthToken('account-token', 'user-1');
-
-            mockLocalStorage.setItem(
-                PLEX_AUTH_CONSTANTS.STORAGE_KEY,
-                JSON.stringify({
-                    version: PLEX_AUTH_CONSTANTS.STORAGE_VERSION,
-                    data: {
-                        ...createAuthData(token),
-                        deviceKey: {},
-                    },
-                })
-            );
-
-            expect(auth.readStoredCredentialsAndClearCorruption()).toEqual({
-                kind: 'available',
-                credentials: expect.objectContaining({
-                    activeUserId: 'user-1',
-                    deviceKey: null,
-                }),
+            const credentials = createAuthData(token);
+            const envelope = JSON.stringify({
+                version: 2,
+                data: { ...credentials, deviceKey },
             });
-        });
+            mockLocalStorage.setItem(PLEX_AUTH_CONSTANTS.STORAGE_KEY, envelope);
 
-        it('preserves valid persisted deviceKey payloads', async () => {
-            const auth = new PlexAuth(mockConfig);
-            const token = createAuthToken('account-token', 'user-1');
-            const createdAt = new Date('2026-04-08T12:00:00.000Z');
+            const result = auth.readStoredCredentialsAndClearCorruption();
+            expect(result).toEqual({ kind: 'available', credentials });
+            expect(mockLocalStorage.getItem(PLEX_AUTH_CONSTANTS.STORAGE_KEY)).toBe(envelope);
 
-            mockLocalStorage.setItem(
-                PLEX_AUTH_CONSTANTS.STORAGE_KEY,
-                JSON.stringify({
-                    version: PLEX_AUTH_CONSTANTS.STORAGE_VERSION,
-                    data: {
-                        ...createAuthData(token),
-                        deviceKey: {
-                            kid: 'device-key-1',
-                            privateKey: 'base64url-private-key',
-                            createdAt: createdAt.toISOString(),
-                            publicJwk: {
-                                kty: 'OKP',
-                                crv: 'Ed25519',
-                                x: 'public-x',
-                                alg: 'EdDSA',
-                                use: 'sig',
-                                kid: 'jwk-kid-1',
-                            },
-                        },
-                    },
-                })
-            );
-
-            expect(auth.readStoredCredentialsAndClearCorruption()).toEqual({
-                kind: 'available',
-                credentials: expect.objectContaining({
-                    activeUserId: 'user-1',
-                    deviceKey: {
-                        kid: 'device-key-1',
-                        privateKey: 'base64url-private-key',
-                        createdAt,
-                        publicJwk: {
-                            kty: 'OKP',
-                            crv: 'Ed25519',
-                            x: 'public-x',
-                            alg: 'EdDSA',
-                            use: 'sig',
-                            kid: 'jwk-kid-1',
-                        },
-                    },
-                }),
-            });
-        });
-
-        it('normalizes deviceKey to null when persisted publicJwk is malformed', async () => {
-            const auth = new PlexAuth(mockConfig);
-            const token = createAuthToken('account-token', 'user-1');
-
-            mockLocalStorage.setItem(
-                PLEX_AUTH_CONSTANTS.STORAGE_KEY,
-                JSON.stringify({
-                    version: PLEX_AUTH_CONSTANTS.STORAGE_VERSION,
-                    data: {
-                        ...createAuthData(token),
-                        deviceKey: {
-                            kid: 'device-key-1',
-                            privateKey: 'base64url-private-key',
-                            createdAt: '2026-04-08T12:00:00.000Z',
-                            publicJwk: {
-                                kty: 'OKP',
-                                crv: 'Ed25519',
-                                x: 42,
-                                alg: 'EdDSA',
-                            },
-                        },
-                    },
-                })
-            );
-
-            expect(auth.readStoredCredentialsAndClearCorruption()).toEqual({
-                kind: 'available',
-                credentials: expect.objectContaining({
-                    activeUserId: 'user-1',
-                    deviceKey: null,
-                }),
-            });
+            if (result.kind !== 'available') throw new Error('Expected available credentials');
+            auth.storeCredentials(result.credentials);
+            const written = JSON.parse(mockLocalStorage.getItem(PLEX_AUTH_CONSTANTS.STORAGE_KEY) ?? 'null');
+            expect(written).toEqual(JSON.parse(JSON.stringify({ version: 2, data: credentials })));
         });
 
         it('should return missing when storage access throws', async () => {
@@ -1556,9 +1454,6 @@ describe('PlexAuth', () => {
                             issuedAt: now,
                         },
                         activeUserId: 'user1',
-                        selectedServerByUserId: {
-                            user1: { serverId: null, serverUri: null },
-                        },
                     },
                 })
             );
@@ -1596,9 +1491,6 @@ describe('PlexAuth', () => {
                             issuedAt: now,
                         },
                         activeUserId: 'user1',
-                        selectedServerByUserId: {
-                            user1: { serverId: null, serverUri: null },
-                        },
                     },
                 })
             );
@@ -1636,9 +1528,6 @@ describe('PlexAuth', () => {
                             issuedAt: now,
                         },
                         activeUserId: 'user1',
-                        selectedServerByUserId: {
-                            user1: { serverId: null, serverUri: null },
-                        },
                     },
                 })
             );
@@ -2557,7 +2446,7 @@ describe('PlexAuth', () => {
                 data?: { activeUserId?: string; selectedServerByUserId?: Record<string, unknown> };
             };
             expect(stored.data?.activeUserId).toBe('kid-profile');
-            expect(stored.data?.selectedServerByUserId).toHaveProperty('kid-profile');
+            expect(stored.data).not.toHaveProperty('selectedServerByUserId');
         });
 
         it('uses selected profile metadata when the switched profile payload omits username and email', async () => {
@@ -2606,9 +2495,6 @@ describe('PlexAuth', () => {
                 accountToken: account,
                 activeToken: managed,
                 activeUserId: 'managed-home-user',
-                selectedServerByUserId: {
-                    'managed-home-user': { serverId: 'server-1', serverUri: 'http://server' },
-                },
             });
             const storedBefore = localStorage.getItem(PLEX_AUTH_CONSTANTS.STORAGE_KEY);
             mockFetchJson({}, 200);
@@ -2629,9 +2515,6 @@ describe('PlexAuth', () => {
                 accountToken: account,
                 activeToken: managed,
                 activeUserId: 'managed-home-user',
-                selectedServerByUserId: {
-                    'managed-home-user': { serverId: null, serverUri: null },
-                },
             });
             (globalThis as unknown as { fetch: jest.Mock }).fetch = jest.fn()
                 .mockResolvedValueOnce({ status: 401 })
@@ -2651,9 +2534,6 @@ describe('PlexAuth', () => {
                 accountToken: account,
                 activeToken: managed,
                 activeUserId: 'managed-home-user',
-                selectedServerByUserId: {
-                    'managed-home-user': { serverId: null, serverUri: null },
-                },
             });
             (globalThis as unknown as { fetch: jest.Mock }).fetch = jest.fn()
                 .mockResolvedValueOnce({ status: 401 })
@@ -2672,9 +2552,6 @@ describe('PlexAuth', () => {
                 accountToken: account,
                 activeToken: managed,
                 activeUserId: 'managed-home-user',
-                selectedServerByUserId: {
-                    'managed-home-user': { serverId: null, serverUri: null },
-                },
             });
             const response = createDeferred<{ status: number }>();
             (globalThis as unknown as { fetch: jest.Mock }).fetch = jest.fn()
@@ -2701,12 +2578,6 @@ describe('PlexAuth', () => {
                 accountToken: account,
                 activeToken: managedProfile,
                 activeUserId: 'ari-home-user-id',
-                selectedServerByUserId: {
-                    'ari-home-user-id': {
-                        serverId: 'ari-server',
-                        serverUri: 'http://ari-server',
-                    },
-                },
             });
             const auth = new PlexAuth(mockConfig);
             mockFetchJson({
@@ -2729,12 +2600,6 @@ describe('PlexAuth', () => {
                     kind: 'available',
                     credentials: expect.objectContaining({
                         activeUserId: 'ari-home-user-id',
-                        selectedServerByUserId: expect.objectContaining({
-                            'ari-home-user-id': {
-                                serverId: 'ari-server',
-                                serverUri: 'http://ari-server',
-                            },
-                        }),
                     }),
                 })
             );
@@ -2761,10 +2626,6 @@ describe('PlexAuth', () => {
                 accountToken: account,
                 activeToken: active,
                 activeUserId: 'active-user',
-                selectedServerByUserId: {
-                    'active-user': { serverId: 'server-a', serverUri: 'http://a' },
-                    foreign: { serverId: 'server-b', serverUri: 'http://b' },
-                },
             });
             const auth = new PlexAuth(mockConfig);
             mockFetchJson({
@@ -2780,7 +2641,7 @@ describe('PlexAuth', () => {
             expect(() => result.guard.assertCurrent()).toThrow('superseded');
         });
 
-        it('commits an account fallback while preserving foreign selected-server metadata', async () => {
+        it('commits an account fallback with the account as the active user', async () => {
             const seed = new PlexAuth(mockConfig);
             const active = createAuthToken('invalid-active', 'active-user');
             const account = createAuthToken('account-token', 'account-user');
@@ -2788,9 +2649,6 @@ describe('PlexAuth', () => {
                 accountToken: account,
                 activeToken: active,
                 activeUserId: 'active-user',
-                selectedServerByUserId: {
-                    foreign: { serverId: 'server-b', serverUri: 'http://b' },
-                },
             });
             const auth = new PlexAuth(mockConfig);
             (globalThis as unknown as { fetch: jest.Mock }).fetch = jest.fn()
@@ -2811,10 +2669,6 @@ describe('PlexAuth', () => {
             expect(stored).toEqual(expect.objectContaining({
                 kind: 'available',
                 credentials: expect.objectContaining({
-                    selectedServerByUserId: expect.objectContaining({
-                        foreign: { serverId: 'server-b', serverUri: 'http://b' },
-                        'account-user': { serverId: null, serverUri: null },
-                    }),
                 }),
             }));
         });
@@ -2844,9 +2698,6 @@ describe('PlexAuth', () => {
                 accountToken: account,
                 activeToken: createAuthToken('child-token', 'child-user'),
                 activeUserId: 'child-user',
-                selectedServerByUserId: {
-                    'child-user': { serverId: 'child-server', serverUri: 'http://child' },
-                },
             });
             const profileHandler = jest.fn();
             auth.on('profileChange', profileHandler);

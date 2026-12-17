@@ -36,8 +36,6 @@ export type StrategyStepMutableState = {
     minItems: number;
 };
 
-export type EstimateKey = keyof ChannelSetupPreview['estimates'];
-
 export type SetupStep = 1 | 2 | 3;
 
 export type ChannelSetupPreviewUiStatus = 'idle' | 'loading' | 'ready' | 'blocked' | 'slow' | 'error';
@@ -74,8 +72,6 @@ export type ChannelSetupSessionSnapshot = {
     previewStatus: ChannelSetupPreviewUiStatus;
     review: ChannelSetupReview | null;
     reviewError: string | null;
-    previewDeltas: Partial<Record<EstimateKey, number>>;
-    previewDeltaExpiresAtMs: number;
     recordApplied: boolean;
     setupContext: ChannelSetupContext;
 };

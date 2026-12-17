@@ -136,6 +136,7 @@ export class ChannelSetupBuildExecutor {
                 estimates: result.plan.estimates,
                 warnings: result.warnings,
                 reachedMaxChannels: result.plan.reachedMaxChannels || candidate.reachedMaxChannels,
+                excludedByLimit: result.plan.excludedByLimit,
                 status: 'ready',
             },
             diff: {
@@ -220,7 +221,7 @@ function blockedSummary(message: string, kind: ChannelSetupApplyFailure): Channe
 function blockedReview(message: string, inventory: ChannelSetupInventory): ChannelSetupReview {
     return { inventory, oldChannelCount: null,
         preview: { estimates: { total: 0, collections: 0, playlists: 0, genres: 0, directors: 0,
-            decades: 0, recentlyAdded: 0, studios: 0, actors: 0 }, warnings: [], reachedMaxChannels: false,
+            decades: 0, recentlyAdded: 0, studios: 0, actors: 0 }, warnings: [], reachedMaxChannels: false, excludedByLimit: 0,
             status: 'blocked', message },
         diff: { summary: { created: 0, removed: 0, unchanged: 0 },
             samples: { created: [], removed: [], unchanged: [] } } };

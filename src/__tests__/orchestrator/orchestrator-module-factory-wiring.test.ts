@@ -27,6 +27,7 @@ describe('createOrchestratorModules wiring', () => {
             platformServices,
             debugOverridesStore: new DebugOverridesStore(),
             developerSettingsStore: new DeveloperSettingsStore(),
+            captureRetryPermission: () => null,
             onSleepTimerTick,
             onSleepTimerExpired,
         });
@@ -60,6 +61,7 @@ describe('createOrchestratorModules wiring', () => {
             platformServices,
             debugOverridesStore: new DebugOverridesStore(),
             developerSettingsStore: new DeveloperSettingsStore(),
+            captureRetryPermission: () => null,
             onSleepTimerTick: jest.fn(),
             onSleepTimerExpired: jest.fn(),
         });
@@ -76,9 +78,6 @@ describe('createOrchestratorModules wiring', () => {
             accountToken,
             activeToken: accountToken,
             activeUserId: accountToken.userId,
-            selectedServerByUserId: {
-                [accountToken.userId]: { serverId: null, serverUri: null },
-            },
         });
         const fetchMock = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
             expect(new Headers(init?.headers).get(PLEX_TOKEN_HEADER)).toBe(pmsToken);

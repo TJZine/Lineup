@@ -37,7 +37,7 @@ This guide covers the installation of Lineup on your LG Smart TV.
 ### Option A: Build from Source (Recommended)
 
 This is the reliable path because it does not depend on a temporary CI artifact.
-Install Git, Node `>=22.12.0` (or use the repo-pinned version with `nvm`), and the
+Install Git, Node `>=22.13.0` (or use the repo-pinned version with `nvm`), and the
 webOS CLI used by Lineup's packaging workflow:
 
 ```bash

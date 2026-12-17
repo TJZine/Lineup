@@ -17,141 +17,93 @@ import {
     safeLocalStorageRemoveWithResult,
     safeLocalStorageSetWithResult,
 } from '../../../utils/storage';
-import type {
-    OrchestratorChannelSetupBuilderInput,
-    OrchestratorCoordinatorAssemblyInput,
-    OrchestratorEpgCoordinatorBuilderInput,
-} from './OrchestratorCoordinatorContracts';
+import type { OrchestratorCoordinatorAssemblyInput } from './OrchestratorCoordinatorContracts';
 
-function reportCoordinatorEpgInitWarning(input: OrchestratorEpgCoordinatorBuilderInput): void {
-    input.nowPlaying.handler()?.({
-        message: 'Guide unavailable right now. Try again.',
-        type: 'warning',
-    });
-}
-
-function handleVisibleRangeChange(epgCoordinator: EPGCoordinator, range: EpgVisibleRange): void {
-    epgCoordinator.handleVisibleRangeChange(range);
-}
-
-export function buildEpgCoordinatorInput(
-    input: OrchestratorCoordinatorAssemblyInput
-): OrchestratorEpgCoordinatorBuilderInput {
-    return {
-        epgDebugRuntime: input.epgDebugRuntime,
-        config: input.config,
-        moduleStatus: input.moduleStatus,
-        init: input.init,
-        modules: {
-            navigation: input.modules.navigation,
-            epg: input.modules.epg,
-            channelManager: input.modules.channelManager,
-            scheduler: input.modules.scheduler,
-        },
-        stores: {
-            epgPreferencesStore: input.stores.epgPreferencesStore,
-        },
-        diagnostics: {
-            appendIssueDiagnostic: input.diagnostics.appendIssueDiagnostic,
-        },
+export function buildEpgCoordinator(input: OrchestratorCoordinatorAssemblyInput): EPGCoordinator {
+    const {
+        modules: { epg, channelManager, scheduler, navigation },
+        moduleStatus,
+        init,
+        config,
         schedule: {
-            lastChannelChangeSource: input.schedule.lastChannelChangeSource,
-            setLastChannelChangeSource: input.schedule.setLastChannelChangeSource,
-            getLocalMidnightMs: input.schedule.getLocalMidnightMs,
-            buildDailyScheduleConfig: input.schedule.buildDailyScheduleConfig,
+            getLocalMidnightMs,
+            buildDailyScheduleConfig,
+            lastChannelChangeSource,
+            setLastChannelChangeSource,
         },
-        actions: {
-            switchToChannel: input.actions.switchToChannel,
-            switchToChannelWithOutcome: input.actions.switchToChannelWithOutcome,
-            onOverlayVisibilityChange: input.actions.onOverlayVisibilityChange,
-        },
-        nowPlaying: input.nowPlaying,
-    };
-}
-
-export function buildChannelSetupInput(
-    input: OrchestratorCoordinatorAssemblyInput
-): OrchestratorChannelSetupBuilderInput {
-    return {
-        init: input.init,
-        modules: {
-            navigation: input.modules.navigation,
-            plexLibrary: input.modules.plexLibrary,
-            channelManager: input.modules.channelManager,
-        },
-        schedule: {
-            getActiveUserId: input.schedule.getActiveUserId,
-            getSelectedServerId: input.schedule.getSelectedServerId,
-        },
-        diagnostics: {
-            appendIssueDiagnostic: input.diagnostics.appendIssueDiagnostic,
-        },
-    };
-}
-
-export function buildEpgCoordinator(input: OrchestratorEpgCoordinatorBuilderInput): EPGCoordinator {
+        epgDebugRuntime,
+        nowPlaying,
+        actions: { switchToChannelWithOutcome, onOverlayVisibilityChange },
+        stores: { epgPreferencesStore },
+        diagnostics: { appendIssueDiagnostic },
+    } = input;
     return new EPGCoordinator({
-        getEpg: (): IEPGComponent | null => input.modules.epg,
-        getChannelManager: (): IChannelManager | null => input.modules.channelManager,
-        getScheduler: (): IChannelScheduler | null => input.modules.scheduler,
-        getEpgUiStatus: (): EPGUiStatus => input.moduleStatus.getRuntimeStatus('epg-ui'),
+        getEpg: (): IEPGComponent | null => epg,
+        getChannelManager: (): IChannelManager | null => channelManager,
+        getScheduler: (): IChannelScheduler | null => scheduler,
+        getEpgUiStatus: (): EPGUiStatus => moduleStatus.getRuntimeStatus('epg-ui'),
         canOpenEpg: (): boolean => {
-            const currentScreen = input.modules.navigation.getCurrentScreen();
+            const currentScreen = navigation.getCurrentScreen();
             return (
                 (currentScreen === 'player' || currentScreen === 'guide') &&
-                !input.modules.navigation.isModalOpen()
+                !navigation.isModalOpen()
             );
         },
-        ensureEpgInitialized: (): Promise<void> => input.init.ensureEpgInitialized(),
-        getEpgConfig: (): EPGConfig | null => input.config?.epgConfig ?? null,
-        getLocalMidnightMs: (timeMs: number): number => input.schedule.getLocalMidnightMs(timeMs),
-        debugRuntime: input.epgDebugRuntime,
+        ensureEpgInitialized: (): Promise<void> => init.ensureEpgInitialized(),
+        getEpgConfig: (): EPGConfig | null => config?.epgConfig ?? null,
+        getLocalMidnightMs: (timeMs: number): number => getLocalMidnightMs(timeMs),
+        debugRuntime: epgDebugRuntime,
         buildDailyScheduleConfig: (
             channel: ChannelConfig,
             items: ResolvedChannelContent['items'],
             referenceTimeMs: number
-        ): ScheduleConfig => input.schedule.buildDailyScheduleConfig(channel, items, referenceTimeMs),
-        getPreserveFocusOnOpen: (): boolean => input.schedule.lastChannelChangeSource() === 'guide',
+        ): ScheduleConfig => buildDailyScheduleConfig(channel, items, referenceTimeMs),
+        getPreserveFocusOnOpen: (): boolean => lastChannelChangeSource() === 'guide',
         setLastChannelChangeSourceToGuide: (): void => {
-            input.schedule.setLastChannelChangeSource('guide');
+            setLastChannelChangeSource('guide');
         },
         switchToChannel: (
             channelId: string,
             options?: { guideSelectionSnapshot?: GuideSelectionSnapshot }
         ): Promise<ChannelSwitchOutcome> =>
-            input.actions.switchToChannelWithOutcome(channelId, options),
+            switchToChannelWithOutcome(channelId, options),
         onVisibilityChange: (visible: boolean): void => {
-            input.actions.onOverlayVisibilityChange(visible);
+            onOverlayVisibilityChange(visible);
         },
         navigateFromGuide: (route): void => {
-            if (input.modules.navigation.getCurrentScreen() === 'guide' && !input.modules.navigation.isModalOpen()) {
+            if (navigation.getCurrentScreen() === 'guide' && !navigation.isModalOpen()) {
                 if (route === 'server-select') {
-                    input.modules.navigation.goTo('server-select', { allowAutoConnect: false });
+                    navigation.goTo('server-select', { allowAutoConnect: false });
                 } else {
-                    input.modules.navigation.goTo(route);
+                    navigation.goTo(route);
                 }
             }
         },
-        reportEpgInitWarning: (): void => reportCoordinatorEpgInitWarning(input),
-        epgPreferencesStore: input.stores.epgPreferencesStore,
-        appendIssueDiagnostic: input.diagnostics.appendIssueDiagnostic,
+        reportEpgInitWarning: (): void => {
+            nowPlaying.handler()?.({
+                message: 'Guide unavailable right now. Try again.',
+                type: 'warning',
+            });
+        },
+        epgPreferencesStore,
+        appendIssueDiagnostic,
     });
 }
 
 export function bindEpgVisibleRangeChange(
-    input: OrchestratorEpgCoordinatorBuilderInput,
+    config: OrchestratorCoordinatorAssemblyInput['config'],
     epgCoordinator: EPGCoordinator
 ): void {
-    if (!input.config?.epgConfig) {
+    if (!config?.epgConfig) {
         return;
     }
-    input.config.epgConfig =
+    config.epgConfig =
         withEpgVisibleRangeChangeBinding(
-            input.config.epgConfig,
+            config.epgConfig,
             (range: EpgVisibleRange): void => {
-                handleVisibleRangeChange(epgCoordinator, range);
+                epgCoordinator.handleVisibleRangeChange(range);
             }
-        ) ?? input.config.epgConfig;
+        ) ?? config.epgConfig;
 }
 
 export interface ChannelSetupOwners {
@@ -160,16 +112,22 @@ export interface ChannelSetupOwners {
 }
 
 export function buildChannelSetupOwners(
-    input: OrchestratorChannelSetupBuilderInput,
+    input: OrchestratorCoordinatorAssemblyInput,
     epgCoordinator: EPGCoordinator
 ): ChannelSetupOwners {
+    const {
+        schedule: { getActiveUserId, getSelectedServerId: readSelectedServerId },
+        diagnostics: { appendIssueDiagnostic },
+        modules: { channelManager, navigation, plexLibrary },
+        init,
+    } = input;
     const recordStore = new ChannelSetupRecordStore({
         storageGet: safeLocalStorageGet,
         storageSet: safeLocalStorageSetWithResult,
         storageRemove: safeLocalStorageRemoveWithResult,
-        getActiveUserId: input.schedule.getActiveUserId,
+        getActiveUserId,
         appendDiagnostic: (event): void => {
-            input.diagnostics.appendIssueDiagnostic(
+            appendIssueDiagnostic(
                 'channel-setup-record',
                 'channel-setup.record.persistence',
                 event
@@ -177,23 +135,23 @@ export function buildChannelSetupOwners(
         },
     });
     const buildScratchStore = new ChannelSetupBuildScratchStore();
-    const getSelectedServerId = (): string | null => input.schedule.getSelectedServerId();
-    const getExistingChannelCount = (): number => input.modules.channelManager.getAllChannels().length;
+    const getSelectedServerId = (): string | null => readSelectedServerId();
+    const getExistingChannelCount = (): number => channelManager.getAllChannels().length;
     const coordinator = new ChannelSetupCoordinator({
         recordStore,
         scratchStore: buildScratchStore,
-        navigation: input.modules.navigation,
+        navigation,
         getSelectedServerId,
         getExistingChannelCount,
     });
     return {
         coordinator,
         portOwners: createLazyChannelSetupWorkflowPortOwners({
-            plexLibrary: input.modules.plexLibrary,
-            channelManager: input.modules.channelManager,
+            plexLibrary,
+            channelManager,
             scratchStore: buildScratchStore,
             recordStore,
-            ensureEpgInitialized: (): Promise<void> => input.init.ensureEpgInitialized(),
+            ensureEpgInitialized: (): Promise<void> => init.ensureEpgInitialized(),
             clearSelectedChannelScheduleSnapshot: (): void => {
                 epgCoordinator.clearSelectedChannelScheduleSnapshot();
             },
@@ -205,7 +163,7 @@ export function buildChannelSetupOwners(
             clearRerunRequest: (): void => {
                 coordinator.clearRerunRequest();
             },
-            getActiveUserId: input.schedule.getActiveUserId,
+            getActiveUserId,
             getSelectedServerId,
             getExistingChannelCount,
         }),

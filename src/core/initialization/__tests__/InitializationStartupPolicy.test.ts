@@ -275,10 +275,6 @@ const createStoredCredentials = (): PlexAuthDataV2 => ({
     accountToken: createToken('account-token', 'account-user', 'account', 'account@example.com'),
     activeToken: createToken('active-token', 'active-user', 'active', 'active@example.com'),
     activeUserId: 'active-user',
-    selectedServerByUserId: {
-        'active-user': { serverId: null, serverUri: null },
-    },
-    deviceKey: null,
 });
 
 const realPlexAuthConfig: PlexAuthConfig = {
@@ -603,16 +599,6 @@ describe('applyAuthValidationPolicy', () => {
                     email: 'validated-account@example.com',
                 }),
                 activeUserId: 'account-user',
-                selectedServerByUserId: {
-                    'active-user': {
-                        serverId: null,
-                        serverUri: null,
-                    },
-                    'account-user': {
-                        serverId: null,
-                        serverUri: null,
-                    },
-                },
             }),
         });
         expect(inputs.handlers.registerProfileResume).toHaveBeenCalledTimes(1);

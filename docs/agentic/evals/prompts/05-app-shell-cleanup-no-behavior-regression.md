@@ -2,7 +2,7 @@
 
 ## Source
 
-- historical `P2-W5` pattern from [`docs/agentic/historical-plan-corpus-review.md`](../../historical-plan-corpus-review.md)
+- [Historical ownership and testing lessons](../../historical-plan-corpus-review.md)
 
 ## Intent
 

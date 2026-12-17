@@ -107,6 +107,8 @@ present a percentage when the runtime has no measured percentage.
 Channel Directory is reachable from the Guide's Lineup menu and Settings' Guide
 category. Directory opens Studio with an explicit create or edit request, and
 Studio returns to Directory with the saved channel selected when available.
+Skip intros and Skip credits are read-only Unavailable rows outside the focus
+order. Preserve existing flags through edits until playback supports them.
 The completed setup screen offers Add custom alongside Open Guide only after
 its channel save succeeds.
 
@@ -181,7 +183,9 @@ and OS/app Reduce Motion remain separate accessibility obligations.
   latest transport request and Player still owns input.
 - **Guide:** prioritize channel and program identity. Focused cells and channel
   rows must retain the existing information hierarchy and prevent title, time,
-  and progress content from obscuring one another.
+  and progress content from obscuring one another. Preserve real program geometry
+  and the shared now line. Describe slot rounding in lookback labels. Animate
+  focused text only when it overflows its available width.
 - **Mini Guide:** top-anchored, untimed five-row schedule context. The Watching
   marker follows the accepted native playback identity, while focus follows
   remote browsing. Keep the two states distinct. Include elapsed and remaining

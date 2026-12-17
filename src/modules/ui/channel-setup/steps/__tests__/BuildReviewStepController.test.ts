@@ -23,7 +23,7 @@ const review = (rows: ChannelSetupCandidateRow[], preparedId = 'review-1'): Chan
         { libraryId: 'movies', libraryName: 'Movies', requiredFamilies: [], status: 'ready' as const, generation: 1 },
     ], acceptedReadyLibraryIds: ['movies'], sharedPlaylistsStatus: 'unused' as const },
     preview: { estimates: { total: rows.length, collections: 0, playlists: 0, genres: 0, directors: 0,
-        decades: 0, recentlyAdded: 0, studios: 0, actors: 0 }, warnings: [], reachedMaxChannels: false },
+        decades: 0, recentlyAdded: 0, studios: 0, actors: 0 }, warnings: [], reachedMaxChannels: false, excludedByLimit: 0 },
     diff: { summary: { created: rows.filter((item) => item.action === 'created').length,
         removed: rows.filter((item) => item.action === 'removed').length,
         unchanged: rows.filter((item) => item.action === 'retained').length },

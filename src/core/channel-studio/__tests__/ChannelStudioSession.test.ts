@@ -1,7 +1,7 @@
 import { ChannelAuthoringService } from '../../../modules/scheduler/channel-manager/authoring/ChannelAuthoringService';
 import { createBaseChannel } from '../../../modules/scheduler/channel-manager/__tests__/channel-manager-test-helpers';
 import type { ChannelLoadOutcome, ChannelStructuralBase } from '../../../modules/scheduler/channel-manager/contracts/ChannelDurability';
-import type { ChannelConfig } from '../../../modules/scheduler/channel-manager/contracts/types';
+import type { ChannelConfig, ChannelUpdateInput } from '../../../modules/scheduler/channel-manager/contracts/types';
 import type { ChannelStudioPorts, StudioAirCheckRequest, StudioVerificationStatus } from '../ChannelStudioContracts';
 import { ChannelStudioSession } from '../ChannelStudioSession';
 
@@ -37,6 +37,27 @@ beforeEach(() => {
 });
 
 describe('ChannelStudioSession', () => {
+    it.each([[false, false], [false, true], [true, false], [true, true]])(
+        'retains saved skip flags %s and %s when saving an unrelated edit', async (skipIntros, skipCredits) => {
+            channels = [{ ...initial, skipIntros, skipCredits }];
+            const authoring = new ChannelAuthoringService({ generateId: (): string => 'unused', now: (): number => 100 });
+            update.mockImplementation(async (_id: string, input: ChannelUpdateInput) => {
+                const value = authoring.updateChannel(channels[0]!, input, []);
+                channels = [value];
+                return { kind: 'committed', value, revision: ++base.revision, pointerWarning: false };
+            });
+            const session = new ChannelStudioSession(ports);
+            session.open({ kind: 'inspect', channelId: 'saved', expectedBase: base });
+            session.draft?.change({ description: 'Updated description' });
+            await session.verify();
+            expect((await session.save()).kind).toBe('saved');
+            session.open({ kind: 'inspect', channelId: 'saved', expectedBase: base });
+            expect(session.draft?.channel).toEqual(expect.objectContaining({
+                skipIntros, skipCredits, description: 'Updated description',
+            }));
+        },
+    );
+
     it('requires exact current Air Check, rechecks before Save, and never tunes on Save', async () => {
         const session = new ChannelStudioSession(ports);
         session.open({ kind: 'inspect', channelId: 'saved', expectedBase: base });

@@ -157,3 +157,55 @@ Look for `[SubtitleDebug]` JSON logs. Helpful events:
   separate PMS/webOS empirical proof and URL-policy contract planning. Do not
   infer that support from Lineup's current local sidecar paths or from
   `/video/:/transcode/universal/subtitles`.
+
+## Remaining decisions and physical evidence
+
+- **Legacy language values (F6).** No automatic migration. Nonempty stored
+  language values remain app overrides, even for previously seeded values and
+  languages outside the current list. Their provenance is unknown. An Auto/Plex
+  display fallback does not clear storage. Dynamic Plex fallback requires clearing
+  the override or an approved migration.
+- **Additional diagnostics (F7).** Add fields only after support identifies a
+  missing signal. Consider forced/default flags, redacted key presence, fetch
+  path and burn requested/confirmed. Preserve decision timing and exclude raw
+  keys, URLs and tokens.
+
+In the May 26 keyless SRT case the stream endpoint returned 501 and universal
+extraction returned 400. A valid HLS manifest alone provided no visual proof.
+Selecting the stream on its exact media part before starting a fresh session
+produced the matching burn decision. A separate Off control had different
+segments, and the test restored and verified the cleared part selection. Earlier
+comparisons reused sessions and were inconclusive. The browser capture lacked
+dialogue, the simulator failed to display the path, and LG C3 acceptance remains open.
+
+Recheck endpoint, media part, selected stream and resource identity
+against the current PMS version. Compare external VTT/SRT, embedded text,
+ASS/SSA and bitmap subtitles on direct and HLS paths. Separate transport,
+conversion, cue activation and visible rendering. Check current Plex API and LG
+engine documentation, HTML text-track behavior and WebVTT rules before changing
+policy. Community client behavior alone cannot establish webOS support.
+
+For burn-in, use fresh sessions for the chosen stream and an Off control at the
+same timestamp. Confirm part selection before start, the matching stream's PMS
+burn decision, visible output on the TV and removal after switching Off or
+changing programs. Compare startup, seeking, retry and server cost under the
+same conditions. Compare Lineup with a direct PMS request and a first-party
+Plex client on the same server, part, subtitle, quality and time window.
+The reported high CPU cost remains unexplained. Record hardware acceleration,
+CPU/GPU load, output profile and codec decisions before attributing cost to
+composition or request policy. Change one variable at a time.
+
+Simulator failure and a successful decision alone leave the
+physical result open. Retain the [Plex Home token investigation](../qa/reports/2026-07-16-qa-021-plex-home-pms-token-investigation.md)
+and [LG observations](../qa/reports/2026-09-01-lg-c3-physical-qa.md).
+
+For protocol and platform research, start with the [PMS API](https://developer.plex.tv/pms/),
+[Plex delivery modes](https://support.plex.tv/articles/200250387-streaming-media-direct-play-and-direct-stream/),
+[local subtitles](https://support.plex.tv/articles/200471133-adding-local-subtitles-to-your-media/),
+[account preferences](https://support.plex.tv/articles/204985278-account-audio-subtitle-language-settings/),
+[LG media formats](https://webostv.developer.lge.com/develop/specifications/video-audio-250)
+and [LG streaming protocols](https://webostv.developer.lge.com/develop/specifications/streaming-protocol-drm).
+For browser delivery, check [text tracks](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/track),
+[mixed content](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Mixed_content)
+and [object URL disposal](https://developer.mozilla.org/en-US/docs/Web/API/URL/revokeObjectURL_static).
+Verify applicability to the target server and webOS versions.

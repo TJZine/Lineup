@@ -11,7 +11,6 @@ import type {
     ResolvedContentItem,
     ContentFilter,
     SortOrder,
-    PlaybackMode,
 } from '../contracts/types';
 import { PLEX_MEDIA_TYPES } from '../../../plex/library/constants';
 import { isPlexLibraryScopeSupersededError } from '../../../plex/library';
@@ -236,16 +235,6 @@ export class ContentResolver {
     applySort(items: ResolvedContentItem[], order: SortOrder): ResolvedContentItem[] {
         return this._selectionPolicy.applySort(items, order);
     }
-
-    applyPlaybackMode(
-        items: ResolvedContentItem[],
-        mode: PlaybackMode,
-        seed: number,
-        blockSize?: number
-    ): ResolvedContentItem[] {
-        return this._selectionPolicy.applyPlaybackMode(items, mode, seed, blockSize);
-    }
-
 
     private async _resolveLibrarySource(
         source: LibraryContentSource,

@@ -1,8 +1,9 @@
 import { AppErrorCode } from '../../../types/app-errors';
-import type { AudioTrack, PlaybackError } from '../core/types';
+import type { AudioTrack, PlaybackError, StreamDescriptor } from '../core/types';
 import { AUDIO_TRACK_SWITCH_TIMEOUT_MS } from '../core/constants';
 import type { AudioSettingsStore } from '../../settings/AudioSettingsStore';
 import { isDtsFamilyAudioCodec } from '../../../shared/audioCodecSupport';
+import { readAbortSignalReason } from '../../../utils/abortSignalReason';
 
 /**
  * Not all browsers support this - used for HLS audio track switching.
@@ -53,14 +54,9 @@ export class AudioTrackManager {
         this._videoElement = videoElement;
     }
 
-    public setTracks(tracks: AudioTrack[]): void {
+    public setTracks(tracks: AudioTrack[], selectedId = this._activeTrackId): void {
         this._tracks = tracks;
-        if (!this._activeTrackId && tracks.length > 0) {
-            const defaultTrack = tracks.find((t) => t.default) || tracks[0];
-            if (defaultTrack) {
-                this._activeTrackId = defaultTrack.id;
-            }
-        }
+        this._activeTrackId = selectedId ?? tracks.find((track) => track.default)?.id ?? tracks[0]?.id ?? null;
     }
 
     public getTracks(): AudioTrack[] {
@@ -75,7 +71,12 @@ export class AudioTrackManager {
      * Switch to a different audio track with retry-on-failure.
      * @throws PlaybackError if switch fails (TRACK_NOT_FOUND, CODEC_UNSUPPORTED, TRACK_SWITCH_TIMEOUT, TRACK_SWITCH_FAILED)
      */
-    public async switchTrack(trackId: string): Promise<void> {
+    public async switchTrack(
+        trackId: string,
+        protocol: StreamDescriptor['protocol'] | undefined,
+        signal: AbortSignal
+    ): Promise<void> {
+        signal.throwIfAborted();
         if (!this._videoElement) {
             throw this._createError(AppErrorCode.INITIALIZATION_FAILED, 'Video element not initialized');
         }
@@ -89,8 +90,21 @@ export class AudioTrackManager {
         const audioTracks = videoWithTracks.audioTracks;
 
         if (!audioTracks || audioTracks.length === 0) {
+            if (protocol === 'hls' && trackId !== this._activeTrackId) {
+                throw this._createError(
+                    AppErrorCode.TRACK_SWITCH_FAILED,
+                    'Native audio tracks are unavailable for this HLS stream'
+                );
+            }
+            // Direct playback publishes the requested choice for the existing reload path.
             this._activeTrackId = trackId;
             return;
+        }
+
+        // Plex source IDs need not appear in the native HLS rendition list.
+        // Never disable the audible track when there is no matching target.
+        if (!this._nativeTrack(audioTracks, trackId)) {
+            throw this._createError(AppErrorCode.TRACK_SWITCH_FAILED, 'Requested native audio track is unavailable');
         }
 
         // Check codec support before attempting native track switching.
@@ -108,10 +122,12 @@ export class AudioTrackManager {
 
         for (let attempt = 0; attempt <= AUDIO_TRACK_MAX_RETRIES; attempt++) {
             try {
-                await this._switchWithTimeout(audioTracks, targetTrack);
+                await this._switchWithTimeout(audioTracks, targetTrack, signal);
+                signal.throwIfAborted();
                 this._activeTrackId = trackId;
                 return;
             } catch (error) {
+                signal.throwIfAborted();
                 lastError = error as PlaybackError;
 
                 // Preserve timeout failures instead of retrying into a generic switch failure.
@@ -142,6 +158,14 @@ export class AudioTrackManager {
         );
     }
 
+    public restoreNativeSelection(selectedId = this._activeTrackId): void {
+        this._activeTrackId = selectedId;
+        const nativeTracks = (this._videoElement as HTMLVideoElementWithAudioTracks | null)?.audioTracks;
+        if (!nativeTracks || selectedId === null) return;
+
+        if (this._nativeTrack(nativeTracks, selectedId)) this._restoreTrack(nativeTracks, selectedId);
+    }
+
     public unload(): void {
         this._tracks = [];
         this._activeTrackId = null;
@@ -161,49 +185,47 @@ export class AudioTrackManager {
         return this._isCodecNativelySupported(normalizedCodec);
     }
 
+    private _nativeTrack(tracks: WebOSAudioTrackList, id: string): WebOSAudioTrack | undefined {
+        for (let index = 0; index < tracks.length; index++) {
+            const track = tracks[index];
+            if (track?.id === id) return track;
+        }
+        return undefined;
+    }
+
     private async _switchWithTimeout(
         audioTracks: WebOSAudioTrackList,
-        targetTrack: AudioTrack
+        targetTrack: AudioTrack,
+        signal: AbortSignal
     ): Promise<void> {
-        return new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => {
+        const isEnabled = (): boolean => this._nativeTrack(audioTracks, targetTrack.id)?.enabled === true;
+
+        this._restoreTrack(audioTracks, targetTrack.id);
+        signal.throwIfAborted();
+        if (isEnabled()) return;
+
+        await new Promise<void>((resolve, reject) => {
+            const cleanup = (): void => {
                 clearInterval(checkInterval);
-                reject(
-                    this._createError(AppErrorCode.TRACK_SWITCH_TIMEOUT, 'Audio switch timed out')
-                );
-            }, AUDIO_TRACK_SWITCH_TIMEOUT_MS);
-
-            for (let i = 0; i < audioTracks.length; i++) {
-                const track = audioTracks[i];
-                if (track) {
-                    track.enabled = track.id === targetTrack.id;
-                }
-            }
-
-            for (let i = 0; i < audioTracks.length; i++) {
-                if (audioTracks[i]?.id === targetTrack.id && audioTracks[i]?.enabled) {
-                    clearTimeout(timeout);
-                    resolve();
-                    return;
-                }
-            }
-
-            // Verify switch with polling - find by ID, not index
-            // AudioTrack.index is media-relative, not array-relative
+                clearTimeout(timeout);
+                signal.removeEventListener('abort', onAbort);
+            };
+            const onAbort = (): void => {
+                cleanup();
+                reject(readAbortSignalReason(signal));
+            };
             const checkInterval = setInterval(() => {
-                let matchedTrack: WebOSAudioTrack | undefined;
-                for (let i = 0; i < audioTracks.length; i++) {
-                    if (audioTracks[i]?.id === targetTrack.id) {
-                        matchedTrack = audioTracks[i];
-                        break;
-                    }
-                }
-                if (matchedTrack?.enabled) {
-                    clearTimeout(timeout);
-                    clearInterval(checkInterval);
+                if (isEnabled()) {
+                    cleanup();
                     resolve();
                 }
             }, TRACK_SWITCH_POLL_INTERVAL_MS);
+            const timeout = setTimeout(() => {
+                cleanup();
+                reject(this._createError(AppErrorCode.TRACK_SWITCH_TIMEOUT, 'Audio switch timed out'));
+            }, AUDIO_TRACK_SWITCH_TIMEOUT_MS);
+
+            signal.addEventListener('abort', onAbort, { once: true });
         });
     }
 

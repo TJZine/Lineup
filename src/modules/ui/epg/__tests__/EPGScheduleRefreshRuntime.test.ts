@@ -77,7 +77,6 @@ const createResolvedContent = (
         resolvedAt: Date.now(),
         items,
         totalDurationMs: items.reduce((sum, item) => sum + item.durationMs, 0),
-        orderedItems: [...items],
     };
 };
 

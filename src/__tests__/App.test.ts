@@ -330,6 +330,7 @@ describe('App bootstrap smoke', () => {
             },
             warnings: [],
             reachedMaxChannels: false,
+            excludedByLimit: 0,
         })),
         getSetupReview: jest.fn((_config, _options) => Promise.resolve({
             preview: {
@@ -346,6 +347,7 @@ describe('App bootstrap smoke', () => {
                 },
                 warnings: [],
                 reachedMaxChannels: false,
+                excludedByLimit: 0,
             },
             diff: {
                 summary: { created: 0, removed: 0, unchanged: 0 },
@@ -1147,25 +1149,6 @@ describe('App bootstrap smoke', () => {
         expect(toastEl?.style.opacity).toBe('0');
         jest.advanceTimersByTime(200);
         expect(toastEl?.style.display).toBe('none');
-
-        const persistenceWarning = lifecycleHandlers.get('persistenceWarning');
-        jest.setSystemTime(14_000);
-        persistenceWarning?.({});
-        expect(toastEl?.textContent ?? '').toContain('Some settings could not be saved.');
-    });
-
-    it('disposes lifecycle warning subscriptions before shutdown tears down presenters', async () => {
-        const startedApp = await bootstrapApp();
-
-        await startedApp.shutdown();
-        app = null;
-
-        const persistenceWarningDispose = lifecycleDisposables.get('persistenceWarning');
-        const networkWarningDispose = lifecycleDisposables.get('networkWarning');
-        expect(persistenceWarningDispose).toBeDefined();
-        expect(networkWarningDispose).toBeDefined();
-        expect(persistenceWarningDispose).toHaveBeenCalledTimes(1);
-        expect(networkWarningDispose).toHaveBeenCalledTimes(1);
     });
 
     it('clears delegated toast timers during shutdown', async () => {

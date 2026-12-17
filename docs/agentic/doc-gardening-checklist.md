@@ -27,7 +27,7 @@
 - `npm run verify:docs` still passes for active control-plane structure
 - run `npm run plans:stale` to review active-plan archive candidates without auto-archiving them
 - stale decision index entries are removed or fixed
-- completed sections or standout archived plans are reviewed for updates to `docs/agentic/historical-plan-corpus-review.md`
+- move durable decisions from completed work into the relevant owner reference
 - promote only durable lessons from archived work; do not create a mandatory ingestion loop
 
 ## Skill Topology Checks

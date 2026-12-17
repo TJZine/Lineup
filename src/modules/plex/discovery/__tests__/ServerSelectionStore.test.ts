@@ -227,7 +227,7 @@ describe('ServerSelectionStore', () => {
         expect(mockLocalStorage.getItem('selected-b')).toBe('srv-b');
     });
 
-    it('treats blocked storage as non-fatal', () => {
+    it('reports blocked preference storage while health stays best effort', () => {
         const store = new ServerSelectionStore();
 
         const getSpy = jest.spyOn(mockLocalStorage, 'getItem').mockImplementation(() => {
@@ -240,11 +240,11 @@ describe('ServerSelectionStore', () => {
             throw new Error('blocked');
         });
 
-        expect(() => store.readSelectedServerIdAndClean()).not.toThrow();
+        expect(store.readSelectedServerIdAndClean()).toBeUndefined();
         expect(() => store.readServerHealthMapAndClean()).not.toThrow();
-        expect(() => store.writeSelectedServerId('srv-1')).not.toThrow();
+        expect(() => store.writeSelectedServerId('srv-1')).toThrow('could not be verified');
         expect(() => store.writeServerHealthRecord({ serverId: 'srv-1', status: 'ok' })).not.toThrow();
-        expect(() => store.clearSelectedServerId()).not.toThrow();
+        expect(() => store.clearSelectedServerId()).toThrow('could not be verified');
         expect(() => store.clearServerHealthMap()).not.toThrow();
 
         getSpy.mockRestore();

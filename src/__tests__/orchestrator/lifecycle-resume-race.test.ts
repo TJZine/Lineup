@@ -116,7 +116,6 @@ const wireLifecycleResumeHarness = (overrides: {
         uiRuntime: {
             handleGlobalError: (): void => undefined,
         },
-        saveLifecycleState: async (): Promise<void> => undefined,
         reconcileSleepExpiration: (): boolean => false,
         stopPlayback: (): void => undefined,
         hasSelectedChannel: (): boolean => true,

@@ -350,12 +350,12 @@ export class ChannelStudioScreen {
             this.modalError = null; this.filterDraft = draft.channel.contentFilters?.map(filter => ({ ...filter })) ?? []; this.render();
         }));
         else root.append(this.status(`${draft.channel.contentFilters?.length ?? 0} saved filters`));
-        root.append(this.select('Skip intros', 'studio-skip-intros', String(draft.channel.skipIntros), [
-            { value: 'false', label: 'Play intros' }, { value: 'true', label: 'Skip intros' },
-        ], value => this.change({ skipIntros: value === 'true' })));
-        root.append(this.select('Skip credits', 'studio-skip-credits', String(draft.channel.skipCredits), [
-            { value: 'false', label: 'Play credits' }, { value: 'true', label: 'Skip credits' },
-        ], value => this.change({ skipCredits: value === 'true' })));
+        for (const [id, label] of [['studio-skip-intros', 'Skip intros'], ['studio-skip-credits', 'Skip credits']] as const) {
+            const field = document.createElement('div'); field.className = 'studio-field'; field.id = id;
+            const heading = document.createElement('span'); heading.textContent = label;
+            const availability = document.createElement('span'); availability.textContent = 'Unavailable';
+            field.append(heading, availability); root.append(field);
+        }
         root.append(this.field('Description', 'studio-description', draft.channel.description ?? '', value => this.change({ description: value })));
         root.append(this.select('Sort content', 'studio-sort', draft.channel.sortOrder ?? '',
             [{ value: '', label: 'Source order' }, ...SORTS], value => {

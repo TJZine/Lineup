@@ -4,7 +4,7 @@ import type {
     SelectedServerQuarantineCommandState,
     SelectedServerQuarantineRecoveryPresentation,
 } from '../../server-selection/SelectedServerQuarantineRecoveryState';
-import type { OrchestratorServerSelectionResult } from '../../server-selection/ServerSelectionTypes';
+import type { ServerSelectionResult } from '../../../shared/serverSelection';
 import type { OrchestratorServerSelectionRuntime } from './OrchestratorServerSelectionRuntime';
 import { createSelectedServerRecoveryAppError } from './SelectedServerRecoveryAppError';
 
@@ -25,7 +25,7 @@ export class OrchestratorServerSelectionRuntimeProjection {
     async selectServer(
         serverId: string,
         options?: PlexDiscoverySignalOptions
-    ): Promise<OrchestratorServerSelectionResult> {
+    ): Promise<ServerSelectionResult> {
         try {
             return await this._runtime.selectServer(serverId, options);
         } catch (error: unknown) {

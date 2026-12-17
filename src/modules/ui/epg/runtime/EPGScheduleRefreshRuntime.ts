@@ -935,9 +935,9 @@ export class EPGScheduleRefreshRuntime {
 
         assertEpgRefreshSessionCurrent(session);
         if (phase === 'background') {
-            metrics.backgroundLoadedCount = metrics.backgroundLoadedChannelIds.add(channelId).size;
+            metrics.backgroundLoadedChannelIds.add(channelId);
         } else {
-            metrics.immediateLoadedCount = metrics.immediateReadyChannelIds.add(channelId).size;
+            metrics.immediateReadyChannelIds.add(channelId);
         }
         assertEpgRefreshSessionCurrent(session);
 
@@ -1000,8 +1000,8 @@ export class EPGScheduleRefreshRuntime {
         }
 
         const debugState = this._backgroundDebugState;
-        debugState.immediateLoadedCount = metrics.immediateLoadedCount;
-        debugState.backgroundLoadedCount = metrics.backgroundLoadedCount;
+        debugState.immediateLoadedCount = metrics.immediateReadyChannelIds.size;
+        debugState.backgroundLoadedCount = metrics.backgroundLoadedChannelIds.size;
         debugState.cacheHits = metrics.cacheHits;
         debugState.cacheMisses = metrics.cacheMisses;
         debugState.firstVisibleScheduleReadyMs = metrics.firstVisibleScheduleReadyMs;
@@ -1017,8 +1017,8 @@ export class EPGScheduleRefreshRuntime {
             refreshId: session.refreshId,
             rangeKey: session.rangeKey,
             rangeRefreshDurationMs: Date.now() - session.refreshStartedAt,
-            immediateLoadedCount: metrics.immediateLoadedCount,
-            backgroundLoadedCount: metrics.backgroundLoadedCount,
+            immediateLoadedCount: metrics.immediateReadyChannelIds.size,
+            backgroundLoadedCount: metrics.backgroundLoadedChannelIds.size,
             cacheHitRatio,
             firstVisibleScheduleReadyMs: metrics.firstVisibleScheduleReadyMs,
             allVisibleRowsSettledMs: metrics.allVisibleRowsSettledMs,
@@ -1093,7 +1093,6 @@ export class EPGScheduleRefreshRuntime {
                 if (heldSchedule) {
                     heldScheduleAgeMs = Math.max(0, Date.now() - heldSchedule.loadedAt);
                     metrics.immediateReadyChannelIds.add(channel.id);
-                    metrics.immediateLoadedCount = metrics.immediateReadyChannelIds.size;
                     publishedUsableSchedule = true;
                     markVisibleReadyChannel(session, metrics, channel.id);
                     shouldRevalidateHeldSchedule = heldScheduleAgeMs > EPG_SCHEDULE_CACHE_TTL_MS;
@@ -1728,8 +1727,8 @@ export class EPGScheduleRefreshRuntime {
             cacheHitRatio,
             alreadyLoaded: metrics.alreadyLoaded,
             liveScheduleHits: metrics.liveScheduleHits,
-            immediateLoadedCount: metrics.immediateLoadedCount,
-            backgroundLoadedCount: metrics.backgroundLoadedCount,
+            immediateLoadedCount: metrics.immediateReadyChannelIds.size,
+            backgroundLoadedCount: metrics.backgroundLoadedChannelIds.size,
             failedChannelCount: metrics.failedChannelCount,
             firstVisibleScheduleReadyMs: metrics.firstVisibleScheduleReadyMs,
             allVisibleRowsSettledMs: metrics.allVisibleRowsSettledMs,

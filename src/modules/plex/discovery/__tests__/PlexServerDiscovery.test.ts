@@ -2534,6 +2534,36 @@ describe('PlexServerDiscovery', () => {
             expect(discovery.getSelectedServerAuthHeaders()).toEqual({});
         });
 
+        it('retires the old cloud identity even when clearing its saved preference fails', async () => {
+            let cloudToken = 'home-token-a';
+            mockFetchJson([resourceWithToken('pms-token-a')]);
+            const discovery = new PlexServerDiscovery({
+                getCloudAuthHeaders: (): Record<string, string> => ({ 'X-Plex-Token': cloudToken }),
+            });
+            discovery.setStorageKeys('profile-a-selected', 'profile-a-health');
+            await discovery.discoverServers();
+            jest.spyOn(discovery, 'testConnection').mockResolvedValue(1);
+            const selected = await discovery.selectServer('srv1');
+            if (selected.kind !== 'selected') throw new Error('Expected selection');
+            const snapshot = discovery.captureSelectedServerSnapshot();
+            const receiptSignal = discovery.getSelectionReceiptSignal(selected.receipt);
+            cloudToken = '';
+            mockLocalStorage.removeItem.mockImplementationOnce(() => { throw new Error('Storage blocked'); });
+
+            expect(() => discovery.clearSelection()).toThrow('Saved Plex server preference could not be verified.');
+            expect(mockLocalStorage.removeItem).toHaveBeenCalledWith('profile-a-selected');
+            expect(mockLocalStorage.getItem('profile-a-selected')).toBe('srv1');
+            expect(discovery.getServers()).toEqual([]);
+            expect(discovery.getSelectedServer()).toBeNull();
+            expect(discovery.getSelectedConnection()).toBeNull();
+            expect(discovery.getSelectedServerAccessToken()).toBeNull();
+            expect(discovery.getSelectedServerAuthHeaders()).toEqual({});
+            expect(discovery.captureCurrentSelectionReceipt()).toBeNull();
+            expect(receiptSignal.aborted).toBe(true);
+            expect(() => discovery.assertSelectionReceiptCurrent(selected.receipt)).toThrow(PlexDiscoverySelectionSupersededError);
+            expect(() => discovery.restoreSelectedServerSnapshot(snapshot)).toThrow(PlexDiscoverySelectionSupersededError);
+        });
+
         it('invalidates cached resources when the active cloud credential changes in the same namespace', async () => {
             let cloudToken = 'home-token-a';
             const fetchMock = jest.fn()

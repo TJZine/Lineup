@@ -5,7 +5,6 @@ import { ContentResolver } from './resolution/ContentResolver';
 import { CollectionRecoveryLookup } from './resolution/CollectionRecoveryLookup';
 import { ChannelAuthoringService, omitUndefinedChannelUpdates } from './authoring/ChannelAuthoringService';
 import { ChannelImportExportService } from './import-export/ChannelImportExportService';
-import { resolveChannelSeed } from './authoring/ChannelSeedPolicy';
 import { ChannelPersistenceCoordinator, normalizeStorageKey } from './persistence/ChannelPersistenceCoordinator';
 import { ChannelResolutionCache } from './resolution/ChannelResolutionCache';
 import { ChannelRetryScheduler } from './resolution/ChannelRetryScheduler';
@@ -1184,13 +1183,6 @@ export class ChannelManager implements IChannelManager {
         channel: ChannelConfig,
         items: ResolvedContentItem[]
     ): ResolvedChannelContent {
-        const orderedItems = this._contentResolver.applyPlaybackMode(
-            items,
-            channel.playbackMode,
-            resolveChannelSeed(channel.id, 'shuffleSeed', channel.shuffleSeed),
-            channel.blockSize
-        );
-
         const totalDurationMs = items.reduce((sum, item) => sum + item.durationMs, 0);
         return {
             channelId: channel.id,
@@ -1198,7 +1190,6 @@ export class ChannelManager implements IChannelManager {
             resolvedAt: Date.now(),
             items,
             totalDurationMs,
-            orderedItems,
             fromCache: false,
             isStale: false,
             cacheReason: 'fresh',

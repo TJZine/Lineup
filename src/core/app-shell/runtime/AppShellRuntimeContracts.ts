@@ -1,9 +1,9 @@
+import type { ServerSelectionResult } from '../../../shared/serverSelection';
 import type { INavigationManager, Screen } from '../../../modules/navigation';
 import type { AppError, LifecycleAppError, LifecycleEventMap } from '../../../modules/lifecycle/types';
 import type { PlexHomeUser, PlexPinCancellationResult, PlexPinRequest } from '../../../modules/plex/auth';
 import type {
     PlexServer,
-    PlexServerSelectionFailureReason,
     ServerHealthRecord,
     ServerHealthStatus,
     ServerHealthType,
@@ -20,7 +20,6 @@ import type { BlockingErrorOverlayAction } from '../chrome/AppBlockingErrorOverl
 import type { ToastInput } from '../../../shared/toast';
 import type { IDisposable } from '../../../utils/interfaces';
 import type { AppErrorCode } from '../../../types/app-errors';
-import type { EpgScheduleRefreshOutcome } from '../../../shared/epgRefresh';
 import type { IChannelManager } from '../../../modules/scheduler/channel-manager';
 import type { IPlexLibrary } from '../../../modules/plex/library/interfaces';
 import type { ChannelSwitchOutcome } from '../../../types/channelSwitch';
@@ -46,19 +45,7 @@ export interface AppShellProfileRuntimePort {
     signOutPlex(): Promise<void>;
 }
 
-export type AppShellServerSelectionResult =
-    | {
-        kind: 'selection_failed';
-        reason: 'server_not_found' | PlexServerSelectionFailureReason;
-    }
-    | {
-        kind: 'selected';
-        persistedSelection:
-            | 'updated'
-            | 'skipped_missing_credentials'
-            | 'skipped_corrupted_credentials';
-        epgRefresh: EpgScheduleRefreshOutcome;
-    };
+export type AppShellServerSelectionResult = ServerSelectionResult;
 
 export type AppShellChannelSetupRerunRequestResult =
     | { ok: true; serverId: string }
@@ -117,10 +104,7 @@ export interface AppShellDiagnosticsRuntimePort {
     getChannelSetupWorkflowPort(): ChannelSetupWorkflowPort;
 }
 
-export type AppRuntimeLifecycleEvents = Pick<
-    LifecycleEventMap,
-    'networkWarning' | 'persistenceWarning' | 'phaseChange'
->;
+export type AppRuntimeLifecycleEvents = Pick<LifecycleEventMap, 'phaseChange'>;
 
 export type AppShellChannelSetupOrchestratorRuntime = Omit<
     AppShellChannelSetupRuntimePort,

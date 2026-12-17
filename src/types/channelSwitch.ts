@@ -11,7 +11,6 @@ export type ChannelSwitchOutcome =
 
 export interface ChannelSwitchPresentationOptions {
     signal?: AbortSignal;
-    beforeProgramStart?: () => void;
 }
 
 export const CHANNEL_SWITCH_OUTCOME = {

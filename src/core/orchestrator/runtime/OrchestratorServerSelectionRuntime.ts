@@ -1,4 +1,4 @@
-import type { IPlexAuth } from '../../../modules/plex/auth';
+import type { IPlexAuth, PlexAuthValidationGuard, PlexStoredCredentialsValidationResult } from '../../../modules/plex/auth';
 import type {
     IPlexServerDiscovery,
     PlexDiscoverySelectedServerSnapshot,
@@ -16,19 +16,13 @@ import type {
 import type { InitializationSelectedServerLineage } from '../../initialization/InitializationStartupHandoff';
 import { InitializationCoordinator } from '../../initialization/InitializationCoordinator';
 import { ServerSelectionCoordinator } from '../../server-selection/ServerSelectionCoordinator';
-import {
-    SelectedServerPersistenceAdapter,
-    type SelectedServerPersistenceEvidence,
-    type SelectedServerPersistenceProof,
-} from '../../server-selection/SelectedServerPersistenceAdapter';
+import { captureSelectedServerCredentialIdentity } from '../../server-selection/SelectedServerCredentialIdentity';
 import type {
     SelectedServerQuarantineCommandState,
     SelectedServerQuarantineRecoveryPresentation,
 } from '../../server-selection/SelectedServerQuarantineRecoveryState';
 import { restoreUnselectedServerRuntime } from '../../server-selection/SelectedServerUnselectedRestoration';
-import type {
-    OrchestratorServerSelectionResult,
-} from '../../server-selection/ServerSelectionTypes';
+import type { ServerSelectionResult } from '../../../shared/serverSelection';
 
 export interface OrchestratorServerSelectionRuntimeDeps {
     assertNotShutdown(method: string): void;
@@ -52,41 +46,29 @@ export interface OrchestratorServerSelectionRuntimeDeps {
 }
 
 export class OrchestratorServerSelectionRuntime {
-    private readonly _persistence: SelectedServerPersistenceAdapter;
     private readonly _coordinator: ServerSelectionCoordinator;
 
     constructor(private readonly _deps: OrchestratorServerSelectionRuntimeDeps) {
-        this._persistence = new SelectedServerPersistenceAdapter({
-            getCredentialsPort: (): IPlexAuth | null => this._deps.getPlexAuth(),
-        });
         this._coordinator = new ServerSelectionCoordinator({
             captureDiscoverySelectionSnapshot: (): PlexDiscoverySelectedServerSnapshot =>
                 this._requireDiscovery('selectServer')
                 .captureSelectedServerSnapshot(),
-            restoreDiscoverySelectionSnapshot: (snapshot): PlexDiscoverySelectionReceipt =>
+            restoreDiscoverySelectionSnapshot: (snapshot, assertCurrent): PlexDiscoverySelectionReceipt =>
                 this._requireDiscovery('selectServer')
-                .restoreSelectedServerSnapshot(snapshot),
+                .restoreSelectedServerSnapshot(snapshot, assertCurrent),
             getSelectionReceiptSignal: (receipt): AbortSignal => this._requireDiscovery('selectServer')
                 .getSelectionReceiptSignal(receipt),
             assertSelectionReceiptCurrent: (receipt): void => this._requireDiscovery('selectServer')
                 .assertSelectionReceiptCurrent(receipt),
-            capturePersistenceEvidence: (): SelectedServerPersistenceEvidence =>
-                this._persistence.capturePersistenceEvidence(),
-            persistCandidateSelection: (evidence, serverId, serverUri): SelectedServerPersistenceProof =>
-                this._persistence.persistCandidateSelection(evidence, serverId, serverUri),
-            clearPersistedServerSelection: (evidence): SelectedServerPersistenceProof =>
-                this._persistence.clearCandidateSelection(evidence),
-            clearDiscoverySelection: (): void =>
-                this._requireDiscovery('clearSelectedServer').clearSelection(),
-            restorePersistenceEvidence: (evidence): SelectedServerPersistenceProof =>
-                this._persistence.restorePersistenceEvidence(evidence),
-            assertPersistenceEvidenceCurrent: (evidence): void =>
-                this._persistence.assertPersistenceEvidenceCurrent(evidence),
+            validateServerSelection: (signal): Promise<PlexStoredCredentialsValidationResult | null> =>
+                this._requireInitialization().validateServerSelection(signal, this._deps.clearIdentityScopedRuntime),
+            captureCredentialIdentity: (): OperationContextUpstream | null =>
+                captureSelectedServerCredentialIdentity(() => this._deps.getPlexAuth()),
+            clearDiscoverySelection: (snapshot, assertCurrent): PlexDiscoverySelectionReceipt =>
+                this._requireDiscovery('clearSelectedServer').clearSelection({ snapshot, assertCurrent }),
             selectServer: (serverId, options): Promise<PlexServerSelectionResult> =>
                 this._requireDiscovery('selectServer')
                 .selectServer(serverId, options),
-            getSelectedServerUri: (): string | null =>
-                this._requireDiscovery('selectServer').getServerUri(),
             suspendAndDrainForScopeTransition: this._deps.suspendAndDrainForScopeTransition,
             resumeAfterScopeTransition: this._deps.resumeAfterScopeTransition,
             beginSelectedServerLineage: (): InitializationSelectedServerLineage =>
@@ -102,11 +84,6 @@ export class OrchestratorServerSelectionRuntime {
                 this._runSelectedServerInitialization(options),
             restoreUnselectedRuntime: (operation): Promise<void> =>
                 this._restoreUnselectedRuntime(operation),
-            restoreClearedUnselectedRuntime: (): Promise<void> =>
-                this._restoreUnselectedRuntime({
-                    signal: new AbortController().signal,
-                    assertCurrent: (): void => undefined,
-                }),
             publishUnselectedRuntimePresentation: this._deps.openServerSelect,
             prepareQuarantineRuntime: this._deps.prepareQuarantineRuntime,
             releaseQuarantineRuntimeGate: this._deps.releaseQuarantineRuntimeGate,
@@ -123,7 +100,7 @@ export class OrchestratorServerSelectionRuntime {
     selectServer(
         serverId: string,
         options?: PlexDiscoverySignalOptions
-    ): Promise<OrchestratorServerSelectionResult> {
+    ): Promise<ServerSelectionResult> {
         this._requireDiscovery('selectServer');
         return this._coordinator.selectServer(serverId, options);
     }
@@ -146,13 +123,14 @@ export class OrchestratorServerSelectionRuntime {
     }
 
     private async _runSelectedServerInitialization(options: {
-        startupLineage: InitializationSelectedServerLineage;
+        authGuard: PlexAuthValidationGuard;
         operation: OperationContextUpstream & { signal: AbortSignal };
         commitOperation: OperationContextUpstream & { signal: AbortSignal };
     }): Promise<SelectedServerInitializationResult> {
         const initialization = this._deps.getInitializationCoordinator();
         if (!initialization) return { kind: 'failed', error: new Error('Initialization unavailable.') };
         return initialization.runSelectedServerTransaction({
+            authGuard: options.authGuard,
             signal: options.operation.signal,
             assertCurrent: (): void => options.operation.assertCurrent(),
             commitOperation: options.commitOperation,

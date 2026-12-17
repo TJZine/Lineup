@@ -1,7 +1,7 @@
 import { EventEmitter } from '../../../utils/EventEmitter';
 import { SubtitleManager } from '../subtitles/SubtitleManager';
 import { AudioTrackManager } from '../tracks/AudioTrackManager';
-import { VideoPlayerEvents } from './VideoPlayerEvents';
+import { MediaReadinessError, VideoPlayerEvents } from './VideoPlayerEvents';
 import { RetryManager } from '../recovery/RetryManager';
 import { KeepAliveManager } from './KeepAliveManager';
 import type { IVideoPlayer } from './interfaces';
@@ -64,6 +64,13 @@ const MEDIA_SESSION_ACTIONS: MediaSessionActionLike[] = [
     'seekforward',
 ];
 
+type NativeRetry = {
+    descriptor: StreamDescriptor;
+    canResume: () => boolean;
+    positionMs: number;
+    playing: boolean;
+};
+
 type SubtitleDeactivation = {
     trackId: string;
     reason: string;
@@ -83,6 +90,11 @@ function isPlaybackError(error: unknown): error is PlaybackError {
 export class VideoPlayer implements IVideoPlayer {
     private readonly _subtitleDebugLogger = new SubtitleDebugLogger({ scope: 'VideoPlayer' });
     private _loadGeneration = 0;
+    private _activation: AbortController | null = null;
+    private _audioSwitch: AbortController | null = null;
+    private _retry: NativeRetry | null = null;
+    private _interruptedPositionMs: number | null = null;
+    private readonly _captureRetryPermission: () => (() => boolean) | null;
     private _emitter: EventEmitter<PlayerEventMap> = new EventEmitter();
     private _videoElement: HTMLVideoElement | null = null;
     private _subtitleManager: SubtitleManager;
@@ -104,9 +116,11 @@ export class VideoPlayer implements IVideoPlayer {
     constructor(services?: {
         playbackService?: PlatformPlaybackService;
         subtitleService?: PlatformSubtitleService;
+        captureRetryPermission?: () => (() => boolean) | null;
     }) {
         this._playbackService = services?.playbackService ?? createWebOsPlatformServices().playback;
         this._subtitleManager = new SubtitleManager(services?.subtitleService);
+        this._captureRetryPermission = services?.captureRetryPermission ?? (() => (): boolean => true);
     }
 
     private _logSubtitleDebug(event: string, contextFactory: () => Record<string, unknown>): void {
@@ -245,7 +259,6 @@ export class VideoPlayer implements IVideoPlayer {
         this._subtitleManager.initialize(this._videoElement);
         this._audioTrackManager.initialize(this._videoElement);
         this._retryManager.initialize(
-            this._videoElement,
             this._config.retryAttempts,
             this._config.retryDelayMs
         );
@@ -259,8 +272,8 @@ export class VideoPlayer implements IVideoPlayer {
                 setState: (update: Partial<VideoPlayerInternalState>): void => {
                     Object.assign(this._state, update);
                 },
-            },
-            this._retryManager
+                onMediaError: (code): void => this._handleMediaError(code),
+            }
         );
 
         this._keepAliveManager.setIsPlayingCheck((): boolean => this.isPlaying());
@@ -271,9 +284,12 @@ export class VideoPlayer implements IVideoPlayer {
         this.releaseMediaSession();
 
         this._keepAliveManager.stop();
-        this._retryManager.destroy();
+        this._cancelActivation();
+        this._loadGeneration++;
+        this._interruptedPositionMs = null;
         this._eventManager.detach();
         this._subtitleManager.destroy();
+        this._audioSwitch?.abort();
         this._audioTrackManager.destroy();
 
         if (this._videoElement) {
@@ -294,113 +310,206 @@ export class VideoPlayer implements IVideoPlayer {
             throw this._createInitializationError('VideoPlayer not initialized');
         }
 
+        const unloadedGeneration = this._loadGeneration + 1;
         this.unloadStream();
-        const loadGeneration = ++this._loadGeneration;
-
-        // Ensure video element is visible once we start loading media.
-        this._videoElement.style.display = 'block';
-
+        if (this._loadGeneration !== unloadedGeneration || !this._videoElement) return;
         this._state.currentDescriptor = descriptor;
-
-        this._updateStatus('loading');
-
         this._retryManager.reset();
-        this._retryManager.setDescriptor(descriptor);
-
-        // Platform seam: keep native source assignment behavior identical.
-        this._playbackService.applyStreamSource(this._videoElement, {
-            protocol: descriptor.protocol,
-            url: descriptor.url,
-        });
-
-        this._logSubtitleDebug('loadStream_src_set', () => ({
-            protocol: descriptor.protocol,
-            url: redactSensitiveTokens(descriptor.url),
-            descriptorSubtitleTracks: descriptor.subtitleTracks.map((t) => ({
-                id: t.id,
-                format: t.format,
-                codec: t.codec,
-                languageCode: t.languageCode,
-                language: t.language,
-                label: t.label,
-                forced: t.forced,
-                default: t.default,
-                fetchableViaKey: t.fetchableViaKey,
-                key: t.key ? redactSensitiveTokens(t.key) : null,
-            })),
-        }));
-
-        const subtitleContext = this._createSubtitleContext(descriptor);
-        const burnInTracks = this._subtitleManager.loadTracks(
-            descriptor.subtitleTracks,
-            subtitleContext
-        );
-        this._logSubtitleDebug('loadStream_subtitles_loaded', () => ({
-            burnInTracks,
-            nativeTextTracks: snapshotNativeTextTracks(this._videoElement),
-        }));
-
-        if (descriptor.preferredSubtitleTrackId !== undefined) {
-            await this.setSubtitleTrack(descriptor.preferredSubtitleTrackId ?? null);
-            if (!this._isActiveLoad(loadGeneration, descriptor)) {
-                return;
-            }
-        }
-
-        this._audioTrackManager.setTracks(descriptor.audioTracks);
-
-        this._state.durationMs = descriptor.durationMs;
-        this._state.activeAudioId = this._audioTrackManager.getActiveTrackId();
-
-        this._syncMediaSessionMetadata();
-
-        this._videoElement.load();
-
         try {
-            await this._eventManager.waitForCanPlay();
+            await this._activateStream(this._videoElement, descriptor, descriptor.startPositionMs);
         } catch (error) {
             throw this._wrapPlayerOwnedFailure('Media readiness failed', error);
         }
-        if (!this._isActiveLoad(loadGeneration, descriptor)) {
+    }
+
+    private async _activateStream(
+        video: HTMLVideoElement,
+        descriptor: StreamDescriptor,
+        positionMs: number,
+        retry?: NativeRetry
+    ): Promise<boolean> {
+        const controller = new AbortController();
+        this._activation = controller;
+        this._audioSwitch?.abort();
+        const loadGeneration = ++this._loadGeneration;
+        const isCurrent = (): boolean => !controller.signal.aborted
+            && this._isActiveLoad(loadGeneration, descriptor)
+            && (!retry || this._isRetryCurrent(retry));
+
+        try {
+            video.style.display = 'block';
+            this._updateStatus('loading');
+            if (!isCurrent()) return false;
+
+            const subtitleId = retry
+                ? this._state.activeSubtitleId
+                : descriptor.preferredSubtitleTrackId;
+            video.removeAttribute('src');
+            this._playbackService.applyStreamSource(video, {
+                protocol: descriptor.protocol,
+                url: descriptor.url,
+            });
+            this._logSubtitleDebug('loadStream_src_set', () => ({
+                protocol: descriptor.protocol,
+                url: redactSensitiveTokens(descriptor.url),
+                descriptorSubtitleTracks: descriptor.subtitleTracks.map((t) => ({
+                    id: t.id,
+                    format: t.format,
+                    codec: t.codec,
+                    languageCode: t.languageCode,
+                    language: t.language,
+                    label: t.label,
+                    forced: t.forced,
+                    default: t.default,
+                    fetchableViaKey: t.fetchableViaKey,
+                    key: t.key ? redactSensitiveTokens(t.key) : null,
+                })),
+            }));
+
+            const subtitleContext = this._createSubtitleContext(descriptor);
+            const burnInTracks = this._subtitleManager.loadTracks(
+                descriptor.subtitleTracks,
+                subtitleContext
+            );
+            this._logSubtitleDebug('loadStream_subtitles_loaded', () => ({
+                burnInTracks,
+                nativeTextTracks: snapshotNativeTextTracks(video),
+            }));
+
+            if (subtitleId !== undefined) {
+                await this.setSubtitleTrack(subtitleId);
+                if (!isCurrent()) return false;
+            }
+
+            this._audioTrackManager.setTracks(descriptor.audioTracks, this._state.activeAudioId);
+            this._state.durationMs = descriptor.durationMs;
+            this._state.activeAudioId = this._audioTrackManager.getActiveTrackId();
+            this._syncMediaSessionMetadata();
+
+            await this._eventManager.loadAndWaitForCanPlay(controller.signal, retry ? 10_000 : 30_000);
+            if (!isCurrent()) return false;
+
+            this._logSubtitleDebug('canplay', () => ({
+                nativeTextTracks: snapshotNativeTextTracks(video),
+            }));
+
+            // Native load resets position; restore it only for the current ready source.
+            if (retry) this._audioTrackManager.restoreNativeSelection();
+            if (positionMs > 0 && isCurrent()) video.currentTime = positionMs / 1000;
+            return isCurrent();
+        } catch (error) {
+            if (!isCurrent()) return false;
+            throw error;
+        } finally {
+            if (this._activation === controller) this._activation = null;
+        }
+    }
+
+    private _isRetryCurrent(retry: NativeRetry): boolean {
+        return this._retry === retry && retry.canResume() && this._retry === retry;
+    }
+
+    private _handleMediaError(code: number): void {
+        const descriptor = this._state.currentDescriptor;
+        if (!descriptor || this._activation) return;
+
+        const currentRetry = this._retry;
+        if (currentRetry) {
+            if (currentRetry.playing && this._isRetryCurrent(currentRetry)) {
+                this._scheduleRetry(code, currentRetry);
+            }
             return;
         }
+        if (this._interruptedPositionMs !== null) return;
 
-        this._logSubtitleDebug('canplay', () => ({
-            nativeTextTracks: snapshotNativeTextTracks(this._videoElement),
-        }));
-
-        // Set start position AFTER metadata is loaded
-        // CRITICAL: load() resets currentTime to 0, so we must set it after canplay
-        if (descriptor.startPositionMs > 0) {
-            this._videoElement.currentTime = descriptor.startPositionMs / 1000;
+        const generation = this._loadGeneration;
+        const canResume = this._captureRetryPermission();
+        const permitted = canResume?.() === true;
+        if (!this._isActiveLoad(generation, descriptor)) return;
+        if (!canResume || !permitted) {
+            this._interruptedPositionMs = this.getCurrentTimeMs();
+            return;
         }
+        this._scheduleRetry(code, {
+            descriptor,
+            positionMs: this.getCurrentTimeMs(),
+            canResume,
+            playing: false,
+        });
+    }
+
+    private _scheduleRetry(code: number, recovery: NativeRetry): void {
+        const retry = { ...recovery, playing: false };
+        this._retry = retry;
+        this._interruptedPositionMs = retry.positionMs;
+        const error = this._retryManager.schedule(code, () => {
+            void this._resumeRetry(retry);
+        });
+
+        if (error.recoverable) {
+            this._updateStatus('buffering');
+        } else {
+            this._retry = null;
+            this._state.errorInfo = error;
+            const generation = this._loadGeneration;
+            this._updateStatus('error');
+            if (this._isActiveLoad(generation, retry.descriptor)) this._emitter.emit('error', error);
+        }
+    }
+
+    private async _resumeRetry(retry: NativeRetry): Promise<void> {
+        const video = this._videoElement;
+        try {
+            if (!video || !this._isRetryCurrent(retry)) return;
+            if (!await this._activateStream(video, retry.descriptor, retry.positionMs, retry)) return;
+            if (!this._isRetryCurrent(retry)) return;
+
+            retry.playing = true;
+            const generation = this._loadGeneration;
+            await this._playMedia(video);
+            if (this._isRetryCurrent(retry)) {
+                this._interruptedPositionMs = null;
+            } else if (this._isActiveLoad(generation, retry.descriptor)
+                && (!this._retry || this._retry === retry)) {
+                // A hold can arrive while native play is pending.
+                video.pause();
+            }
+        } catch (error) {
+            if (this._isRetryCurrent(retry)) {
+                this._scheduleRetry(error instanceof MediaReadinessError ? error.mediaErrorCode : 2, retry);
+            }
+        } finally {
+            if (this._retry === retry) this._retry = null;
+        }
+    }
+
+    private _cancelActivation(): void {
+        this._retryManager.clear();
+        this._retry = null;
+        this._activation?.abort();
+        this._activation = null;
     }
 
     public unloadStream(): void {
         if (!this._videoElement) {
             return;
         }
+        this._cancelActivation();
         this._loadGeneration++;
+        this._interruptedPositionMs = null;
 
         // Mark stream as unloaded early so any teardown-related events (e.g. spurious 'ended' on webOS)
         // don't propagate as "real" playback completion.
         this._state.currentDescriptor = null;
-
-        this._retryManager.clear();
-        this._retryManager.setDescriptor(null);
+        this._audioSwitch?.abort();
 
         this._videoElement.pause();
-
-        while (this._videoElement.firstChild) {
-            this._videoElement.removeChild(this._videoElement.firstChild);
-        }
+        this._subtitleManager.unloadTracks();
 
         this._videoElement.removeAttribute('src');
         this._videoElement.load();
         // Hide when idle to avoid covering UI with a black video plane.
         this._videoElement.style.display = 'none';
-
-        this._subtitleManager.unloadTracks();
 
         this._audioTrackManager.unload();
 
@@ -421,12 +530,25 @@ export class VideoPlayer implements IVideoPlayer {
             throw this._createInitializationError('VideoPlayer not initialized');
         }
 
+        const video = this._videoElement;
+        const descriptor = this._state.currentDescriptor;
+        const positionMs = this._interruptedPositionMs;
+        if (descriptor && positionMs !== null) {
+            const generation = this._loadGeneration;
+            const canResume = this._captureRetryPermission();
+            if (!canResume || !this._isActiveLoad(generation, descriptor)) return;
+            this._cancelActivation();
+            const retry = { descriptor, positionMs, canResume, playing: false };
+            this._retry = retry;
+            return this._resumeRetry(retry);
+        }
+        await this._playMedia(video);
+    }
+
+    private async _playMedia(video: HTMLVideoElement): Promise<void> {
         try {
-            // If the caller tries to play after a stream is loaded, ensure visibility.
-            if (this._state.currentDescriptor) {
-                this._videoElement.style.display = 'block';
-            }
-            await this._videoElement.play();
+            if (this._state.currentDescriptor) video.style.display = 'block';
+            await video.play();
         } catch (error) {
             logVideoPlayerPlayFailure(error);
             throw error;
@@ -434,8 +556,15 @@ export class VideoPlayer implements IVideoPlayer {
     }
 
     public pause(): void {
-        if (this._videoElement) {
-            this._videoElement.pause();
+        if (this._activation) {
+            this._interruptedPositionMs ??= this._state.currentDescriptor?.startPositionMs ?? null;
+            this._subtitleManager.unloadTracks();
+        }
+        this._cancelActivation();
+        this._videoElement?.pause();
+        if (this._interruptedPositionMs !== null
+            && (this._state.status === 'loading' || this._state.status === 'buffering')) {
+            this._updateStatus('paused');
         }
     }
 
@@ -614,11 +743,24 @@ export class VideoPlayer implements IVideoPlayer {
             throw error;
         }
 
-        await this._audioTrackManager.switchTrack(trackId);
+        if (this._audioSwitch && !this._audioSwitch.signal.aborted) {
+            this._audioSwitch.abort();
+            this._audioTrackManager.restoreNativeSelection(this._state.activeAudioId);
+        }
+        const selection = new AbortController();
+        this._audioSwitch = selection;
+        const { signal } = selection;
 
-        this._state.activeAudioId = this._audioTrackManager.getActiveTrackId();
-        this._emitter.emit('trackChange', { type: 'audio', trackId });
-        this._emitStateChange();
+        try {
+            await this._audioTrackManager.switchTrack(trackId, this._state.currentDescriptor?.protocol, signal);
+            signal.throwIfAborted();
+
+            this._state.activeAudioId = this._audioTrackManager.getActiveTrackId();
+            this._emitter.emit('trackChange', { type: 'audio', trackId });
+            if (!signal.aborted) this._emitStateChange();
+        } finally {
+            if (this._audioSwitch === selection) this._audioSwitch = null;
+        }
     }
 
     public getAvailableSubtitles(): SubtitleTrack[] {

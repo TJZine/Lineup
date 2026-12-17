@@ -1,7 +1,6 @@
+import type { ServerSelectionFailureReason, ServerSelectionResult } from '../../../shared/serverSelection';
 import type { PlexServer } from '../../plex/discovery/types';
-import type { PlexServerSelectionFailureReason } from '../../plex/discovery';
 import type { ServerSelectScreenNavigationPort } from '../../navigation';
-import type { EpgScheduleRefreshOutcome } from '../../../shared/epgRefresh';
 
 export type ServerSelectHealthRecord = {
     status?: string;
@@ -18,21 +17,8 @@ export type ServerSelectDisplayState = {
 
 export type ServerSelectEmptyStateReason = 'no_servers' | 'discovery_failed';
 
-export type ServerSelectSelectionFailureReason = 'server_not_found' | PlexServerSelectionFailureReason;
-
-export type ServerSelectSelectionResult =
-    | {
-        kind: 'selection_failed';
-        reason: ServerSelectSelectionFailureReason;
-    }
-    | {
-        kind: 'selected';
-        persistedSelection:
-            | 'updated'
-            | 'skipped_missing_credentials'
-            | 'skipped_corrupted_credentials';
-        epgRefresh: EpgScheduleRefreshOutcome;
-    };
+export type ServerSelectSelectionFailureReason = ServerSelectionFailureReason;
+export type ServerSelectSelectionResult = ServerSelectionResult;
 
 export type ServerSelectRerunSetupResult =
     | { ok: true; serverId: string }

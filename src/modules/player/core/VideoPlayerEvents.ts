@@ -1,3 +1,4 @@
+import { readAbortSignalReason } from '../../../utils/abortSignalReason';
 import type { EventEmitter } from '../../../utils/EventEmitter';
 import type {
     PlayerEventMap,
@@ -5,34 +6,35 @@ import type {
     VideoPlayerInternalState,
     TimeRange,
 } from './types';
-import type { RetryManager } from '../recovery/RetryManager';
 
-import { SYNTHETIC_MEDIA_ERROR_CODE_KEY } from './constants';
+export class MediaReadinessError extends Error {
+    constructor(message: string, readonly mediaErrorCode: number) {
+        super(message);
+    }
+}
 
 interface EventHandlerCallbacks {
     updateStatus: (status: PlayerStatus) => void;
     getState: () => VideoPlayerInternalState;
     setState: (update: Partial<VideoPlayerInternalState>) => void;
+    onMediaError: (code: number) => void;
 }
 
 export class VideoPlayerEvents {
     private _videoElement: HTMLVideoElement | null = null;
     private _emitter: EventEmitter<PlayerEventMap> | null = null;
     private _callbacks: EventHandlerCallbacks | null = null;
-    private _retryManager: RetryManager | null = null;
     private _boundHandlers: Map<string, EventListener> = new Map();
     private _statusBeforeSeek: PlayerStatus | null = null;
 
     public attach(
         videoElement: HTMLVideoElement,
         emitter: EventEmitter<PlayerEventMap>,
-        callbacks: EventHandlerCallbacks,
-        retryManager: RetryManager
+        callbacks: EventHandlerCallbacks
     ): void {
         this._videoElement = videoElement;
         this._emitter = emitter;
         this._callbacks = callbacks;
-        this._retryManager = retryManager;
 
         const handlers: [string, EventListener][] = [
             ['loadstart', this._handleLoadStart.bind(this)],
@@ -67,52 +69,51 @@ export class VideoPlayerEvents {
         this._videoElement = null;
         this._emitter = null;
         this._callbacks = null;
-        this._retryManager = null;
     }
 
-    /**
-     * Wait for canplay event with timeout.
-     * @param timeoutMs - Maximum time to wait (default 30s)
-     */
-    public waitForCanPlay(timeoutMs: number = 30000): Promise<void> {
+    public loadAndWaitForCanPlay(
+        signal: AbortSignal,
+        timeoutMs = 30_000
+    ): Promise<void> {
+        const video = this._videoElement;
+        if (!video) return Promise.reject(new Error('Video element not available'));
+
         return new Promise((resolve, reject) => {
-            if (!this._videoElement) {
-                reject(new Error('Video element not available'));
-                return;
-            }
-
-            if (this._videoElement.readyState >= 3) {
-                resolve();
-                return;
-            }
-
-            // Capture reference to ensure cleanup works if detach() is called
-            const videoElement = this._videoElement;
-            let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
+            signal.throwIfAborted();
             const cleanup = (): void => {
-                if (timeoutId) clearTimeout(timeoutId);
-                videoElement.removeEventListener('canplay', onCanPlay);
-                videoElement.removeEventListener('error', onError);
+                clearTimeout(timeoutId);
+                video.removeEventListener('canplay', onCanPlay);
+                video.removeEventListener('error', onError);
+                signal.removeEventListener('abort', onAbort);
             };
-
             const onCanPlay = (): void => {
                 cleanup();
                 resolve();
             };
-
             const onError = (): void => {
                 cleanup();
-                reject(new Error('Error loading media'));
+                reject(new MediaReadinessError('Error loading media', video.error?.code ?? 2));
+            };
+            const onAbort = (): void => {
+                cleanup();
+                reject(readAbortSignalReason(signal));
             };
 
-            videoElement.addEventListener('canplay', onCanPlay);
-            videoElement.addEventListener('error', onError);
-
-            timeoutId = setTimeout(() => {
+            const timeoutId = setTimeout(() => {
                 cleanup();
-                reject(new Error('Timeout waiting for media to be ready'));
+                reject(new MediaReadinessError('Timeout waiting for media to be ready', 2));
             }, timeoutMs);
+            video.addEventListener('canplay', onCanPlay);
+            video.addEventListener('error', onError);
+            signal.addEventListener('abort', onAbort, { once: true });
+
+            try {
+                video.load();
+                if (video.readyState >= 3) onCanPlay();
+            } catch (error) {
+                cleanup();
+                reject(error);
+            }
         });
     }
 
@@ -189,36 +190,9 @@ export class VideoPlayerEvents {
     }
 
     private _handleError(event: Event): void {
-        const videoElement = event.target as HTMLVideoElement | null;
-        if (!videoElement || !this._retryManager) {
-            return;
-        }
-
-        const syntheticCode = (videoElement as unknown as Record<string, unknown>)[
-            SYNTHETIC_MEDIA_ERROR_CODE_KEY
-        ];
-        if (typeof syntheticCode === 'number') {
-            delete (videoElement as unknown as Record<string, unknown>)[SYNTHETIC_MEDIA_ERROR_CODE_KEY];
-        }
-
-        const mediaErrorCode = typeof syntheticCode === 'number'
-            ? syntheticCode
-            : videoElement.error?.code;
-
-        if (typeof mediaErrorCode !== 'number' || !isFinite(mediaErrorCode)) {
-            return;
-        }
-
-        const playbackError = this._retryManager.handleMediaError(mediaErrorCode);
-
-        if (playbackError.recoverable) {
-            // Update status to buffering to indicate retry is in progress
-            // This informs the UI that we're recovering, not frozen
-            this._callbacks?.updateStatus('buffering');
-        } else {
-            this._callbacks?.setState({ errorInfo: playbackError });
-            this._callbacks?.updateStatus('error');
-            this._emitter?.emit('error', playbackError);
+        const code = (event.target as HTMLVideoElement | null)?.error?.code;
+        if (typeof code === 'number' && Number.isFinite(code)) {
+            this._callbacks?.onMediaError(code);
         }
     }
 

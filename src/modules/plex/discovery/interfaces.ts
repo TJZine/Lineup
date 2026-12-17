@@ -31,6 +31,11 @@ export interface PlexDiscoverySignalOptions {
     signal?: AbortSignal | null;
 }
 
+export interface PlexServerSelectionOptions extends PlexDiscoverySignalOptions {
+    assertCurrent?(): void;
+    beforeCommit?(): Promise<void>;
+}
+
 export type PlexSelectedServerAccessTokenRefreshResult =
     | { kind: 'updated' }
     | { kind: 'unchanged' }
@@ -66,11 +71,12 @@ export interface IPlexServerDiscovery {
 
     /**
      * Persists the selection and reports a structured outcome instead of relying on side effects alone.
+     * Negative probe outcomes leave the durable preference and live selection intact.
      * Rejects with PlexDiscoverySelectionSupersededError when superseded by a storage-context
      * change, clearSelection(), snapshot restoration, or a newer selection invocation, including
      * when the newer invocation uses the same storage keys.
      */
-    selectServer(serverId: string, options?: PlexDiscoverySignalOptions): Promise<PlexServerSelectionResult>;
+    selectServer(serverId: string, options?: PlexServerSelectionOptions): Promise<PlexServerSelectionResult>;
     getSelectedServer(): PlexServer | null;
     getSelectedConnection(): PlexConnection | null;
     getServerUri(): string | null;
@@ -92,7 +98,10 @@ export interface IPlexServerDiscovery {
     getRelayConnection(): PlexConnection | null;
 
     getActiveConnectionUri(): string | null;
-    clearSelection(): void;
+    clearSelection(options?: {
+        snapshot: PlexDiscoverySelectedServerSnapshot;
+        assertCurrent(): void;
+    }): PlexDiscoverySelectionReceipt;
 
     /**
      * Capture selected-server state for a transactional rollback.
@@ -104,7 +113,8 @@ export interface IPlexServerDiscovery {
      * Throws PlexDiscoverySelectionSupersededError when the snapshot belongs to an older storage context.
      */
     restoreSelectedServerSnapshot(
-        snapshot: PlexDiscoverySelectedServerSnapshot
+        snapshot: PlexDiscoverySelectedServerSnapshot,
+        assertCurrent?: () => void
     ): PlexDiscoverySelectionReceipt;
     captureCurrentSelectionReceipt(): PlexDiscoverySelectionReceipt | null;
     getSelectionReceiptSignal(receipt: PlexDiscoverySelectionReceipt): AbortSignal;

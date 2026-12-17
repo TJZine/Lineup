@@ -2,8 +2,7 @@
 
 ## Source
 
-- Priority 4 `P4-W5` pattern from [`docs/agentic/historical-plan-corpus-review.md`](../../historical-plan-corpus-review.md)
-- Priority 4 corpus conclusions in [`docs/agentic/historical-plan-corpus-review.md`](../../historical-plan-corpus-review.md)
+- [Historical ownership and testing lessons](../../historical-plan-corpus-review.md)
 
 ## Intent
 

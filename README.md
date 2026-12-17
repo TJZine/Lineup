@@ -52,7 +52,7 @@
 | --- | --- |
 | TV | LG Smart TV running webOS 6.0 or later |
 | Plex | Plex Media Server plus a Plex account |
-| Node.js (development) | `>=22.12.0` |
+| Node.js (development) | `>=22.13.0` |
 | Recommended local Node | Use the version pinned in `.nvmrc` |
 | webOS packaging | `@webos-tools/cli@3.2.5` (provides `ares-package`) |
 

@@ -43,7 +43,6 @@ export class ChannelResolutionCache {
             ...content,
             channelSnapshot: cloneChannelForOwnership(content.channelSnapshot),
             items: this.cloneItems(content.items),
-            orderedItems: this.cloneItems(content.orderedItems),
         };
         const fromCache = overrides?.fromCache ?? content.fromCache;
         const isStale = overrides?.isStale ?? content.isStale;

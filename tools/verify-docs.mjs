@@ -437,7 +437,8 @@ function checkRetiredRoleReferences() {
 }
 
 function checkActivePlans() {
-    for (const file of trackedFiles('docs/plans/*.md').filter((file) => !file.endsWith('/README.md'))) {
+    for (const file of trackedFiles('docs/plans/*.md')) {
+        if (file.endsWith('/README.md') || !existsSync(path.join(root, file))) continue;
         const content = read(file);
         if (content === null) continue;
         const firstLines = content.split('\n').slice(0, 40).join('\n');

@@ -57,6 +57,7 @@ export const DEFAULT_PREVIEW = {
     },
     warnings: [],
     reachedMaxChannels: false,
+    excludedByLimit: 0,
 };
 
 export const DEFAULT_REVIEW = {

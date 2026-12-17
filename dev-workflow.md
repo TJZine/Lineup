@@ -9,7 +9,7 @@ nvm install
 npm ci
 ```
 
-The repo pins the recommended local Node version in `.nvmrc`. `package.json` requires Node `>=22.12.0`.
+The repo pins the recommended local Node version in `.nvmrc`. `package.json` requires Node `>=22.13.0`.
 
 ## Core Commands
 

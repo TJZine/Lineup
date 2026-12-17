@@ -58,6 +58,7 @@ export interface OrchestratorModuleFactoryDeps {
     platformServices: PlatformServices;
     debugOverridesStore: DebugOverridesStore;
     developerSettingsStore: DeveloperSettingsStore;
+    captureRetryPermission: () => (() => boolean) | null;
     onSleepTimerTick: () => void;
     onSleepTimerExpired: () => void;
 }
@@ -83,7 +84,7 @@ export interface OrchestratorModules {
 }
 
 export function createOrchestratorModules(deps: OrchestratorModuleFactoryDeps): OrchestratorModules {
-    const lifecycle = new AppLifecycle(undefined, undefined, deps.platformServices.lifecycle);
+    const lifecycle = new AppLifecycle(undefined, deps.platformServices.lifecycle);
     const navigation = new NavigationManager(deps.platformServices.input, {
         readDebugLoggingEnabled: (): boolean =>
             deps.developerSettingsStore.readDebugLoggingEnabledAndClean(false),
@@ -154,6 +155,7 @@ export function createOrchestratorModules(deps: OrchestratorModuleFactoryDeps): 
     const videoPlayer = new VideoPlayer({
         playbackService: deps.platformServices.playback,
         subtitleService: deps.platformServices.subtitle,
+        captureRetryPermission: deps.captureRetryPermission,
     });
     const deferredEpg = new DeferredEPGComponent();
     const epg: IEPGComponent = deferredEpg;

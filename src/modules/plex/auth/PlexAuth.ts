@@ -19,7 +19,6 @@ import type {
     PlexPinRequest,
     PlexPinCancellationResult,
     PlexAuthState,
-    PlexDeviceKey,
     StoredAuthData,
 } from './interfaces';
 import {
@@ -224,7 +223,6 @@ export class PlexAuth implements IPlexAuth {
             this._commitCredentials(
                 operation,
                 reconstructActiveValidCredentials(stored, activeToken),
-                true,
                 true
             );
             return { kind: 'active_valid', guard };
@@ -237,8 +235,7 @@ export class PlexAuth implements IPlexAuth {
         if (!accountToken) return { kind: 'invalid', guard };
         this._commitCredentials(
             operation,
-            reconstructAccountFallbackCredentials(stored, accountToken),
-            true,
+            reconstructAccountFallbackCredentials(accountToken),
             true
         );
         return { kind: 'account_fallback_valid', guard };
@@ -279,7 +276,7 @@ export class PlexAuth implements IPlexAuth {
 
     public storeCredentials(auth: PlexAuthData, options?: { emitAuthChange?: boolean }): void {
         const operation = this._beginOperation();
-        this._commitCredentials(operation, auth, options?.emitAuthChange !== false, false);
+        this._commitCredentials(operation, auth, options?.emitAuthChange !== false);
     }
 
     public clearCredentials(): void {
@@ -355,10 +352,7 @@ export class PlexAuth implements IPlexAuth {
                 accountToken,
                 activeToken: userToken,
                 activeUserId: scopedUserId,
-                selectedServerByUserId: {
-                    [scopedUserId]: { serverId: null, serverUri: null },
-                },
-            }, true, true);
+            }, true);
             if (fromUserId !== scopedUserId && this._isCurrent(operation)) {
                 this._emitter.emit('profileChange', { fromUserId, toUserId: scopedUserId });
             }
@@ -386,8 +380,7 @@ export class PlexAuth implements IPlexAuth {
             accountToken,
             activeToken: accountToken,
             activeUserId: toUserId,
-            selectedServerByUserId: { [toUserId]: { serverId: null, serverUri: null } },
-        }, true, true);
+        }, true);
         if (fromUserId !== toUserId && this._isCurrent(operation)) {
             this._emitter.emit('profileChange', { fromUserId, toUserId });
         }
@@ -474,10 +467,7 @@ export class PlexAuth implements IPlexAuth {
                 accountToken: userToken,
                 activeToken: userToken,
                 activeUserId: userToken.userId,
-                selectedServerByUserId: {
-                    [userToken.userId]: { serverId: null, serverUri: null },
-                },
-            }, true, true);
+            }, true);
             return pin;
         } catch (error) {
             this._observe(operation, signal, error);
@@ -588,37 +578,24 @@ export class PlexAuth implements IPlexAuth {
     private _commitCredentials(
         operation: AuthOperation,
         auth: PlexAuthData,
-        emitAuthChange: boolean,
-        mergeLatestMetadata: boolean
+        emitAuthChange: boolean
     ): void {
         this._observe(operation, null);
-        const credentials = mergeLatestMetadata ? this._mergeLatestMetadata(auth) : auth;
         const stored: StoredAuthData = {
             version: PLEX_AUTH_CONSTANTS.STORAGE_VERSION,
-            data: credentials,
+            data: {
+                accountToken: auth.accountToken,
+                activeToken: auth.activeToken,
+                activeUserId: auth.activeUserId,
+            },
         };
         safeLocalStorageSet(PLEX_AUTH_CONSTANTS.STORAGE_KEY, JSON.stringify(stored));
-        this._state.accountToken = clonePlexAuthToken(credentials.accountToken);
-        this._state.activeToken = clonePlexAuthToken(credentials.activeToken);
-        this._state.activeUserId = credentials.activeUserId;
+        this._state.accountToken = clonePlexAuthToken(auth.accountToken);
+        this._state.activeToken = clonePlexAuthToken(auth.activeToken);
+        this._state.activeUserId = auth.activeUserId;
         this._state.isValidated = true;
         operation.terminal = true;
         if (emitAuthChange) this._emitter.emit('authChange', true);
-    }
-
-    private _mergeLatestMetadata(auth: PlexAuthData): PlexAuthData {
-        const stored = this._readStoredCredentials();
-        const persisted = stored.kind === 'available' ? stored.credentials : null;
-        const selectedServerByUserId = {
-            ...auth.selectedServerByUserId,
-            ...(persisted?.selectedServerByUserId ?? {}),
-        };
-        selectedServerByUserId[auth.activeUserId] ??= { serverId: null, serverUri: null };
-        return {
-            ...auth,
-            selectedServerByUserId,
-            deviceKey: persisted?.deviceKey ?? auth.deviceKey ?? null,
-        };
     }
 
     private async _fetchUserProfile(
@@ -681,63 +658,12 @@ export class PlexAuth implements IPlexAuth {
                 accountToken,
                 activeToken,
                 activeUserId,
-                selectedServerByUserId: this._normalizeSelectedServerMap(
-                    data.selectedServerByUserId,
-                    activeUserId
-                ),
-                deviceKey: this._normalizeDeviceKey(data.deviceKey),
             },
         };
     }
 
     private _clearCorruptedStoredCredentials(): void {
         safeLocalStorageRemove(PLEX_AUTH_CONSTANTS.STORAGE_KEY);
-    }
-
-    private _normalizeDeviceKey(deviceKey: unknown): PlexDeviceKey | null {
-        if (!deviceKey || typeof deviceKey !== 'object') return null;
-        const candidate = deviceKey as Partial<PlexDeviceKey> & { createdAt?: unknown; publicJwk?: unknown };
-        const publicJwk = candidate.publicJwk as Record<string, unknown> | null | undefined;
-        const createdAt = new Date(candidate.createdAt as string | number | Date);
-        if (
-            typeof candidate.kid !== 'string' || !candidate.kid ||
-            typeof candidate.privateKey !== 'string' || !candidate.privateKey ||
-            !publicJwk || publicJwk.kty !== 'OKP' || publicJwk.crv !== 'Ed25519' ||
-            typeof publicJwk.x !== 'string' || publicJwk.alg !== 'EdDSA' ||
-            Number.isNaN(createdAt.getTime())
-        ) return null;
-        return {
-            kid: candidate.kid,
-            privateKey: candidate.privateKey,
-            createdAt,
-            publicJwk: {
-                kty: 'OKP',
-                crv: 'Ed25519',
-                x: publicJwk.x,
-                alg: 'EdDSA',
-                ...(publicJwk.use === 'sig' ? { use: 'sig' as const } : {}),
-                ...(typeof publicJwk.kid === 'string' ? { kid: publicJwk.kid } : {}),
-            },
-        };
-    }
-
-    private _normalizeSelectedServerMap(
-        map: PlexAuthData['selectedServerByUserId'] | null | undefined,
-        activeUserId: string
-    ): PlexAuthData['selectedServerByUserId'] {
-        const out: PlexAuthData['selectedServerByUserId'] = {};
-        if (map && typeof map === 'object') {
-            for (const [userId, value] of Object.entries(map)) {
-                if (!userId) continue;
-                const record = value as { serverId?: unknown; serverUri?: unknown } | null;
-                out[userId] = {
-                    serverId: typeof record?.serverId === 'string' ? record.serverId : null,
-                    serverUri: typeof record?.serverUri === 'string' ? record.serverUri : null,
-                };
-            }
-        }
-        out[activeUserId] ??= { serverId: null, serverUri: null };
-        return out;
     }
 
     private _sleep(ms: number, signal: AbortSignal | null): Promise<void> {

@@ -154,9 +154,11 @@ export class ChannelSetupWorkflowPresenter {
                     options
                 );
             },
-            detailText: session.previewStatus !== 'idle' && session.preview
-                ? `${Math.min(session.preview.estimates.total, session.maxChannels)} estimated generated · ${Math.max(0, session.preview.estimates.total - session.maxChannels)} estimated excluded by limit`
-                : session.isPreviewLoading ? 'Estimating generated channels…' : 'Generated count available after inventory scan.',
+            detailText: session.isPreviewLoading
+                ? 'Estimating generated channels…'
+                : session.previewStatus === 'ready' && session.preview
+                    ? `${session.preview.estimates.total} estimated generated · ${session.preview.excludedByLimit} estimated excluded by limit`
+                    : 'Generated count available after inventory scan.',
         });
         this._setPriorityRowGrabbedVisual(this._strategyInteraction.getGrabbedPriorityKey(), true);
         this._deps.session.schedulePreview(() => this._deps.renderStep());

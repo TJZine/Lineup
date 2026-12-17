@@ -28,21 +28,6 @@ const createContent = (): ResolvedChannelContent => ({
             mediaInfo: { resolution: '1080p' },
         },
     ],
-    orderedItems: [
-        {
-            ratingKey: 'item-1',
-            type: 'movie',
-            title: 'Original Item',
-            fullTitle: 'Original Item',
-            durationMs: 6000,
-            thumb: null,
-            year: 2026,
-            scheduledIndex: 0,
-            genres: ['Drama'],
-            directors: ['Director A'],
-            mediaInfo: { resolution: '1080p' },
-        },
-    ],
 });
 
 describe('ChannelResolutionCache', () => {
@@ -75,7 +60,7 @@ describe('ChannelResolutionCache', () => {
 
         const first = cache.get('channel-1');
         first!.items[0]!.title = 'Mutated Item';
-        first!.orderedItems[0]!.directors?.push('Mutated Director');
+        first!.items[0]!.directors?.push('Mutated Director');
         if (first!.channelSnapshot.contentSource.type === 'manual') {
             first!.channelSnapshot.contentSource.items[0]!.ratingKey = 'mutated-owner';
         }
@@ -84,7 +69,7 @@ describe('ChannelResolutionCache', () => {
 
         expect(second).not.toBe(first);
         expect(second?.items[0]?.title).toBe('Original Item');
-        expect(second?.orderedItems[0]?.directors).toEqual(['Director A']);
+        expect(second?.items[0]?.directors).toEqual(['Director A']);
         expect(second?.channelSnapshot.contentSource).toMatchObject({
             type: 'manual',
             items: [expect.objectContaining({ ratingKey: 'item-1' })],

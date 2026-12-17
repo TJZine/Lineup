@@ -722,7 +722,7 @@ describe('ChannelSetupSessionController', () => {
         expect(snapshot.preview).toBeNull();
     });
 
-    it('preview deltas expire after timeout window', async (): Promise<void> => {
+    it('does not redraw after a settled preview solely to expire a delta', async (): Promise<void> => {
         const previews = [
             { ...DEFAULT_PREVIEW, estimates: { ...DEFAULT_PREVIEW.estimates, total: 10 } },
             { ...DEFAULT_PREVIEW, estimates: { ...DEFAULT_PREVIEW.estimates, total: 20 } },
@@ -752,14 +752,16 @@ describe('ChannelSetupSessionController', () => {
         controller.updateStrategyState((draft) => {
             draft.maxChannels = 300;
         });
-        controller.schedulePreview(jest.fn());
+        const onStateChange = jest.fn();
+        controller.schedulePreview(onStateChange);
         jest.advanceTimersByTime(CHANNEL_SETUP_PREVIEW_DEBOUNCE_MS + 1);
         await flushPromises();
 
-        expect(controller.getSnapshot().previewDeltas.total).toBe(10);
+        expect(controller.getSnapshot().preview?.estimates.total).toBe(20);
+        onStateChange.mockClear();
         jest.advanceTimersByTime(3000);
         await flushPromises();
-        expect(controller.getSnapshot().previewDeltas).toEqual({});
+        expect(onStateChange).not.toHaveBeenCalled();
     });
 
     it('schedulePreview() stale completion does not clear newer preview loading state', async (): Promise<void> => {

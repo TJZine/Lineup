@@ -40,6 +40,26 @@ const resolvePendingAfterMacrotask = async (): Promise<'pending'> => {
 };
 
 describe('ChannelSetupPlanningService', () => {
+    it('returns the allocated and excluded counts from the same preview plan', async () => {
+        const libraries = [makeLibrary({ id: 'movies', type: 'movie', contentCount: 100 })];
+        const getGenres = jest.fn().mockResolvedValue(Array.from({ length: 60 }, (_, index) =>
+            makeTag({ key: `genre-${index}`, title: `Genre ${index}`, count: 10 })));
+        const plexLibrary = { getLibraries: jest.fn().mockResolvedValue(libraries), getGenres
+        } as unknown as jest.Mocked<IPlexLibrary>;
+        const channelManager = { getAllChannels: jest.fn().mockReturnValue([])
+        } as unknown as jest.Mocked<IChannelManager>;
+        const service = new ChannelSetupPlanningService({ plexLibrary, channelManager });
+        const preview = await service.getSetupPreview(createConfig({
+            selectedLibraryIds: ['movies'], maxChannels: 50,
+            strategyConfig: { genres: { enabled: true } },
+        }));
+        expect(preview).toEqual(expect.objectContaining({
+            status: 'ready', reachedMaxChannels: true, excludedByLimit: 10,
+            estimates: expect.objectContaining({ total: 50, genres: 50 }),
+        }));
+        expect(getGenres).toHaveBeenCalledTimes(1);
+    });
+
     it('uses one complete shared playlist snapshot for a multi-library accepted Review', async () => {
         const libraries = [makeLibrary({ id: 'movies', type: 'movie', contentCount: 10 }),
             makeLibrary({ id: 'shows', type: 'show', contentCount: 10 })];

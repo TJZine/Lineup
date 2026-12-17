@@ -126,7 +126,6 @@ const makeDeps = (
             } as unknown as OrchestratorCoordinatorAssemblyInput['modules']['scheduler'],
             videoPlayer: {} as OrchestratorCoordinatorAssemblyInput['modules']['videoPlayer'],
             lifecycle: {
-                saveState: jest.fn().mockResolvedValue(undefined),
             } as unknown as OrchestratorCoordinatorAssemblyInput['modules']['lifecycle'],
             epg: {} as OrchestratorCoordinatorAssemblyInput['modules']['epg'],
         },

@@ -236,9 +236,9 @@ export class ChannelDirectoryModel {
             if (controller.signal.aborted || epoch !== this.epoch || !this.channels.some(ch => ch.id === id)) return;
             this.health.set(id, resolved.isStale
                 ? { kind: 'stale', checkedAt: this.ports.now(), detail: 'Cached content; source needs a retry.' }
-                : resolved.orderedItems.length === 0
+                : resolved.items.length === 0
                     ? { kind: 'offair', checkedAt: this.ports.now(), detail: 'No playable programs found.' }
-                    : { kind: 'healthy', checkedAt: this.ports.now(), detail: `${resolved.orderedItems.length} programs ready.` });
+                    : { kind: 'healthy', checkedAt: this.ports.now(), detail: `${resolved.items.length} programs ready.` });
         } catch {
             if (!controller.signal.aborted && epoch === this.epoch) this.health.set(id, { kind: 'failed', checkedAt: this.ports.now(), detail: 'Source could not be checked. Retry.' });
         } finally {

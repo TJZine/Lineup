@@ -109,7 +109,6 @@ describe('createPriorityOneRuntimeAssembly', () => {
                     pause: jest.fn(),
                 },
                 lifecycle: {
-                    saveState: jest.fn().mockResolvedValue(undefined),
                     onPause: jest.fn().mockReturnValue({ dispose: lifecyclePauseCleanup }),
                     onResume: jest.fn().mockReturnValue({ dispose: lifecycleResumeCleanup }),
                 },

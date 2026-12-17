@@ -10,6 +10,7 @@ export type {
     PlexSavedServerRestoreResult,
     PlexSelectedServerAccessTokenRefreshResult,
     PlexServerSelectionFailureReason,
+    PlexServerSelectionOptions,
     PlexServerSelectionResult,
     PlexServerDiscoveryConfig,
 } from './interfaces';

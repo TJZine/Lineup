@@ -54,7 +54,7 @@ as repository artifacts.
   reopens it.
 - Frequency: reproduced both during dense traversal and after one full app relaunch.
 - Evidence: [sanitized loading checkpoints](../evidence/2026-09-02-lg-c3-collaborative-qa/guide-loading-checkpoints.json)
-- Disposition: open. See the separate [Guide schedule recovery remediation handoff](../../plans/2026-09-02-guide-schedule-loading-remediation-handoff.md).
+- See the subsequent [Guide recovery evidence and deferred performance questions](../../plans/2026-09-04-guide-loading-recovery-and-startup-warmup-plan.md).
 
 ### P3 — Guide navigation feedback visibly lags under queued input
 

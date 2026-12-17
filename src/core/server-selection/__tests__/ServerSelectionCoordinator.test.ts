@@ -1,15 +1,13 @@
 import type {
     PlexDiscoverySelectedServerSnapshot,
     PlexDiscoverySelectionReceipt,
+    PlexServerSelectionOptions,
+    PlexServerSelectionResult,
 } from '../../../modules/plex/discovery';
 import { PlexDiscoverySelectionContext } from '../../../modules/plex/discovery/PlexDiscoverySelectionContext';
 import type { SelectedServerInitializationResult } from '../../initialization/InitializationSelectedServerTransaction';
 import { InitializationStartupHandoff } from '../../initialization/InitializationStartupHandoff';
 import { ServerSelectionCoordinator, type ServerSelectionCoordinatorDeps } from '../ServerSelectionCoordinator';
-import {
-    SelectedServerPersistenceAdapter,
-    type SelectedServerPersistenceEvidence,
-} from '../SelectedServerPersistenceAdapter';
 import { SelectedServerQuarantinePreparationError } from '../SelectedServerRecoveryDiagnostics';
 
 const READY_REFRESH = {
@@ -39,9 +37,6 @@ function createHarness(snapshot?: PlexDiscoverySelectedServerSnapshot): Coordina
     const selectionContext = new PlexDiscoverySelectionContext();
     const candidateReceipt = selectionContext.issueReceipt(selectionContext.capture(), 'selected');
     const rollbackReceipts: PlexDiscoverySelectionReceipt[] = [];
-    const evidence = new SelectedServerPersistenceAdapter({
-        getCredentialsPort: (): null => null,
-    }).capturePersistenceEvidence();
     const transferSelectedServerTuningToStartup = jest.fn();
     const startupHandoff = new InitializationStartupHandoff(transferSelectedServerTuningToStartup);
     const deps: jest.Mocked<ServerSelectionCoordinatorDeps> = {
@@ -50,7 +45,8 @@ function createHarness(snapshot?: PlexDiscoverySelectedServerSnapshot): Coordina
             connection: { uri: 'https://old.example.invalid' },
             storedServerId: 'old-server',
         } as PlexDiscoverySelectedServerSnapshot)),
-        restoreDiscoverySelectionSnapshot: jest.fn((_snapshot: PlexDiscoverySelectedServerSnapshot) => {
+        restoreDiscoverySelectionSnapshot: jest.fn((_snapshot: PlexDiscoverySelectedServerSnapshot, assertCurrent: () => void) => {
+            assertCurrent();
             const receipt = selectionContext.issueReceipt(selectionContext.advance(), 'selected');
             rollbackReceipts.push(receipt);
             return receipt;
@@ -59,39 +55,18 @@ function createHarness(snapshot?: PlexDiscoverySelectedServerSnapshot): Coordina
             selectionContext.getReceiptSignal(receipt)),
         assertSelectionReceiptCurrent: jest.fn((receipt: PlexDiscoverySelectionReceipt) =>
             selectionContext.assertReceiptCurrent(receipt)),
-        capturePersistenceEvidence: jest.fn(() => evidence),
-        persistCandidateSelection: jest.fn((
-            _evidence: SelectedServerPersistenceEvidence,
-            _serverId: string,
-            _serverUri: string
-        ) => ({
-            phase: 'candidate' as const,
-            state: 'updated' as const,
-            publicResult: 'updated' as const,
-        })),
-        clearPersistedServerSelection: jest.fn((_evidence: SelectedServerPersistenceEvidence) => ({
-            phase: 'candidate' as const,
-            state: 'updated' as const,
-            publicResult: 'updated' as const,
-        })),
-        clearDiscoverySelection: jest.fn(),
-        restorePersistenceEvidence: jest.fn((_evidence: SelectedServerPersistenceEvidence) => snapshot?.server === null
-            ? {
-                phase: 'rollback' as const,
-                state: 'restored_available_unselected' as const,
-                selection: { serverId: null, serverUri: null },
-            }
-            : {
-                phase: 'rollback' as const,
-                state: 'restored_available_selected' as const,
-                selection: {
-                    serverId: snapshot?.server?.id ?? 'old-server',
-                    serverUri: snapshot?.connection?.uri ?? 'https://old.example.invalid',
-                },
-            }),
-        assertPersistenceEvidenceCurrent: jest.fn(),
-        selectServer: jest.fn().mockResolvedValue({ kind: 'selected', receipt: candidateReceipt }),
-        getSelectedServerUri: jest.fn(() => 'https://candidate.example.invalid'),
+        validateServerSelection: jest.fn().mockResolvedValue({
+            kind: 'active_valid', guard: { signal: new AbortController().signal, assertCurrent: jest.fn() },
+        }),
+        captureCredentialIdentity: jest.fn(() => ({ assertCurrent: jest.fn() })),
+        clearDiscoverySelection: jest.fn((_snapshot: PlexDiscoverySelectedServerSnapshot, assertCurrent: () => void) => {
+            assertCurrent();
+            return selectionContext.issueReceipt(selectionContext.advance(), 'unselected');
+        }),
+        selectServer: jest.fn(async (_serverId: string, options?: PlexServerSelectionOptions): Promise<PlexServerSelectionResult> => {
+            await options?.beforeCommit?.();
+            return { kind: 'selected', receipt: candidateReceipt };
+        }),
         suspendAndDrainForScopeTransition: jest.fn().mockResolvedValue(undefined),
         resumeAfterScopeTransition: jest.fn(),
         beginSelectedServerLineage: jest.fn(() => startupHandoff.beginSelectedServerLineage()),
@@ -101,7 +76,6 @@ function createHarness(snapshot?: PlexDiscoverySelectedServerSnapshot): Coordina
             startupHandoff.getSupersedingStartupHandoff(lineage)),
         runSelectedServerInitialization: jest.fn().mockResolvedValue(COMPLETED),
         restoreUnselectedRuntime: jest.fn().mockResolvedValue(undefined),
-        restoreClearedUnselectedRuntime: jest.fn().mockResolvedValue(undefined),
         publishUnselectedRuntimePresentation: jest.fn(),
         prepareQuarantineRuntime: jest.fn().mockResolvedValue(undefined),
         releaseQuarantineRuntimeGate: jest.fn(),
@@ -129,7 +103,7 @@ function observeNextSupersedingStartupHandoff(
 }
 
 describe('ServerSelectionCoordinator', () => {
-    it.each(['discovery', 'persistence'] as const)(
+    it.each(['discovery', 'credentials'] as const)(
         'releases selected lineage when %s evidence capture throws',
         async (capture) => {
             const harness = createHarness();
@@ -137,7 +111,7 @@ describe('ServerSelectionCoordinator', () => {
             if (capture === 'discovery') {
                 harness.deps.captureDiscoverySelectionSnapshot.mockImplementationOnce(() => { throw captureError; });
             } else {
-                harness.deps.capturePersistenceEvidence.mockImplementationOnce(() => { throw captureError; });
+                harness.deps.captureCredentialIdentity.mockImplementationOnce(() => { throw captureError; });
             }
             const coordinator = new ServerSelectionCoordinator(harness.deps);
 
@@ -155,13 +129,27 @@ describe('ServerSelectionCoordinator', () => {
 
         const result = await coordinator.selectServer('candidate');
 
-        expect(result).toEqual({ kind: 'selected', persistedSelection: 'updated', epgRefresh });
-        expect(Object.keys(result).sort()).toEqual(['epgRefresh', 'kind', 'persistedSelection']);
+        expect(result).toEqual({ kind: 'selected', epgRefresh });
+        expect(Object.keys(result).sort()).toEqual(['epgRefresh', 'kind']);
         expect((result as Record<string, unknown>).startupResume).toBeUndefined();
         expect((result as Record<string, unknown>).readiness).toBeUndefined();
         expect(deps.suspendAndDrainForScopeTransition).toHaveBeenCalled();
         expect(deps.resumeAfterScopeTransition).toHaveBeenCalledTimes(1);
         expect(deps.restoreDiscoverySelectionSnapshot).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid credentials before touching the preference or suspending tuning', async () => {
+        const { deps } = createHarness();
+        deps.validateServerSelection.mockResolvedValueOnce({
+            kind: 'invalid', guard: { signal: new AbortController().signal, assertCurrent: jest.fn() },
+        });
+        const coordinator = new ServerSelectionCoordinator(deps);
+        await expect(coordinator.selectServer('candidate')).resolves.toEqual({
+            kind: 'selection_failed', reason: 'auth_required',
+        });
+        expect(deps.suspendAndDrainForScopeTransition).not.toHaveBeenCalled();
+        expect(deps.restoreDiscoverySelectionSnapshot).not.toHaveBeenCalled();
+        expect(deps.runSelectedServerInitialization).not.toHaveBeenCalled();
     });
 
     it('restores the old selected scope with a fresh receipt after initialization failure', async () => {
@@ -175,9 +163,23 @@ describe('ServerSelectionCoordinator', () => {
         await expect(coordinator.selectServer('candidate')).rejects.toBe(error);
 
         expect(harness.deps.restoreDiscoverySelectionSnapshot).toHaveBeenCalledTimes(1);
-        expect(harness.deps.restorePersistenceEvidence).toHaveBeenCalledTimes(1);
         expect(harness.deps.runSelectedServerInitialization).toHaveBeenCalledTimes(2);
         expect(harness.rollbackReceipts).toHaveLength(1);
+    });
+
+    it('honors caller cancellation even when discovery returns an explicit negative result', async () => {
+        const { deps } = createHarness();
+        const caller = new AbortController();
+        const reason = new Error('caller left the selector');
+        deps.selectServer.mockImplementationOnce(async () => {
+            caller.abort(reason);
+            return { kind: 'connection_unavailable', reason: 'unreachable' };
+        });
+        const coordinator = new ServerSelectionCoordinator(deps);
+
+        await expect(coordinator.selectServer('candidate', { signal: caller.signal })).rejects.toBe(reason);
+        expect(deps.restoreDiscoverySelectionSnapshot).not.toHaveBeenCalled();
+        expect(deps.prepareQuarantineRuntime).not.toHaveBeenCalled();
     });
 
     it('restores an unselected scope without running selected startup', async () => {
@@ -227,7 +229,6 @@ describe('ServerSelectionCoordinator', () => {
         await expect(coordinator.selectServer('candidate', { signal: caller.signal }))
             .resolves.toEqual({
                 kind: 'selected',
-                persistedSelection: 'updated',
                 epgRefresh: COMPLETED.payload.epgRefresh,
             });
         expect(harness.deps.restoreDiscoverySelectionSnapshot).not.toHaveBeenCalled();
@@ -264,7 +265,6 @@ describe('ServerSelectionCoordinator', () => {
         await expect(selection).rejects.toThrow('superseded by newer startup');
         expect(harness.deps.getSupersedingStartupHandoff).toHaveBeenCalledTimes(1);
         expect(harness.deps.restoreDiscoverySelectionSnapshot).not.toHaveBeenCalled();
-        expect(harness.deps.restorePersistenceEvidence).not.toHaveBeenCalled();
     });
 
     it('hands off synchronous supersession after discovery commits before full operation construction', async () => {
@@ -283,13 +283,11 @@ describe('ServerSelectionCoordinator', () => {
         const { handoff } = await handoffObserved;
 
         expect(handoff).not.toBeNull();
-        expect(harness.deps.persistCandidateSelection).not.toHaveBeenCalled();
         expect(harness.deps.restoreDiscoverySelectionSnapshot).not.toHaveBeenCalled();
         settleStartup();
 
         await expect(selection).rejects.toThrow('superseded by newer startup');
         expect(harness.deps.restoreDiscoverySelectionSnapshot).not.toHaveBeenCalled();
-        expect(harness.deps.restorePersistenceEvidence).not.toHaveBeenCalled();
     });
 
     it('preserves a caller abort reason during discovery and restores the previous scope', async () => {
@@ -314,7 +312,6 @@ describe('ServerSelectionCoordinator', () => {
 
         await expect(selection).rejects.toBe(reason);
         expect(harness.deps.restoreDiscoverySelectionSnapshot).toHaveBeenCalledTimes(1);
-        expect(harness.deps.restorePersistenceEvidence).toHaveBeenCalledTimes(1);
     });
 
     it('treats candidate receipt invalidation as supersession and publishes no result', async () => {
@@ -376,53 +373,6 @@ describe('ServerSelectionCoordinator', () => {
         expect(harness.deps.prepareQuarantineRuntime).toHaveBeenCalledTimes(1);
     });
 
-    it.each([
-        [
-            { server: null, connection: null, storedServerId: null },
-            'restored_available_selected',
-        ],
-        [
-            {
-                server: { id: 'old-server' },
-                connection: { uri: 'https://old.example.invalid' },
-                storedServerId: 'old-server',
-            },
-            'restored_available_unselected',
-        ],
-    ] as const)('quarantines rollback scope mismatch %#', async (snapshot, proofState) => {
-        const harness = createHarness(snapshot as PlexDiscoverySelectedServerSnapshot);
-        harness.deps.runSelectedServerInitialization.mockResolvedValueOnce({
-            kind: 'failed', error: new Error('forward failed'),
-        });
-        harness.deps.restorePersistenceEvidence.mockReturnValue(proofState === 'restored_available_selected'
-            ? {
-                phase: 'rollback',
-                state: proofState,
-                selection: { serverId: 'old-server', serverUri: 'https://old.example.invalid' },
-            }
-            : { phase: 'rollback', state: proofState, selection: { serverId: null, serverUri: null } });
-        const coordinator = new ServerSelectionCoordinator(harness.deps);
-
-        await expect(coordinator.selectServer('candidate')).rejects.toThrow('persistence_restore');
-        expect(coordinator.getQuarantineState().kind).toBe('quarantined');
-    });
-
-    it('quarantines rollback when discovery and persistence restore different selected identities', async () => {
-        const harness = createHarness();
-        harness.deps.runSelectedServerInitialization.mockResolvedValueOnce({
-            kind: 'failed', error: new Error('forward failed'),
-        });
-        harness.deps.restorePersistenceEvidence.mockReturnValue({
-            phase: 'rollback',
-            state: 'restored_available_selected',
-            selection: { serverId: 'other-server', serverUri: 'https://other.example.invalid' },
-        });
-        const coordinator = new ServerSelectionCoordinator(harness.deps);
-
-        await expect(coordinator.selectServer('candidate')).rejects.toThrow('persistence_restore');
-        expect(coordinator.getQuarantineState().kind).toBe('quarantined');
-    });
-
     it('rejects a partial discovery snapshot before restoring it and quarantines', async () => {
         const harness = createHarness({
             server: { id: 'old-server' },
@@ -466,16 +416,17 @@ describe('ServerSelectionCoordinator', () => {
         const harness = createHarness();
         const forwardError = new Error('startup failed');
         const rollbackError = new Error('restore failed');
-        harness.deps.runSelectedServerInitialization.mockResolvedValueOnce({ kind: 'failed', error: forwardError });
-        harness.deps.restorePersistenceEvidence.mockImplementationOnce(() => { throw rollbackError; });
+        harness.deps.runSelectedServerInitialization
+            .mockResolvedValueOnce({ kind: 'failed', error: forwardError })
+            .mockResolvedValueOnce({ kind: 'failed', error: rollbackError });
         const coordinator = new ServerSelectionCoordinator(harness.deps);
 
         await expect(coordinator.selectServer('candidate')).rejects.toMatchObject({
-            message: 'Selected-server recovery failed during persistence_restore.',
+            message: 'Selected-server recovery failed during selected_runtime_restore.',
         });
         expect(coordinator.getQuarantineState()).toMatchObject({
             kind: 'quarantined',
-            phase: 'persistence_restore',
+            phase: 'selected_runtime_restore',
             commandPending: false,
         });
         await expect(coordinator.selectServer('blocked')).rejects.toThrow('quarantined');
@@ -598,18 +549,18 @@ describe('ServerSelectionCoordinator', () => {
         const coordinator = new ServerSelectionCoordinator(harness.deps);
         await expect(coordinator.selectServer('candidate')).rejects.toThrow('preparation');
 
-        harness.deps.restorePersistenceEvidence.mockImplementationOnce(() => {
-            throw new Error('retry persistence failed');
+        harness.deps.restoreDiscoverySelectionSnapshot.mockImplementationOnce(() => {
+            throw new Error('retry discovery failed');
         });
-        await expect(coordinator.retryQuarantineRecovery()).rejects.toThrow('persistence_restore');
+        await expect(coordinator.retryQuarantineRecovery()).rejects.toThrow('discovery_restore');
 
         expect(coordinator.getQuarantineState()).toMatchObject({
             kind: 'quarantined',
-            phase: 'persistence_restore',
+            phase: 'discovery_restore',
             diagnostic: {
                 recoveryFailure: {
-                    step: 'persistence_restore',
-                    error: { message: 'retry persistence failed' },
+                    step: 'discovery_restore',
+                    error: { message: 'retry discovery failed' },
                 },
                 preparationFailures: [{
                     step: 'preparation',
@@ -619,18 +570,18 @@ describe('ServerSelectionCoordinator', () => {
         });
         expect(harness.deps.releaseQuarantineRuntimeGate).not.toHaveBeenCalled();
 
-        harness.deps.restorePersistenceEvidence.mockImplementationOnce(() => {
-            throw new Error('second retry persistence failed');
+        harness.deps.restoreDiscoverySelectionSnapshot.mockImplementationOnce(() => {
+            throw new Error('second retry discovery failed');
         });
         await expect(coordinator.retryQuarantineRecovery()).rejects.toThrow(
-            'persistence_restore'
+            'discovery_restore'
         );
         expect(coordinator.getQuarantineState()).toMatchObject({
             kind: 'quarantined',
-            phase: 'persistence_restore',
+            phase: 'discovery_restore',
             diagnostic: {
                 recoveryFailure: {
-                    error: { message: 'second retry persistence failed' },
+                    error: { message: 'second retry discovery failed' },
                 },
                 preparationFailures: [{
                     step: 'preparation',
@@ -659,15 +610,13 @@ describe('ServerSelectionCoordinator', () => {
         const clear = coordinator.clearSelectedServer();
         await selectionStarted;
 
-        expect(harness.deps.clearPersistedServerSelection).not.toHaveBeenCalled();
         expect(harness.deps.clearDiscoverySelection).not.toHaveBeenCalled();
         releaseSelection();
         await selection;
         await clear;
 
-        expect(harness.deps.clearPersistedServerSelection).toHaveBeenCalledTimes(1);
         expect(harness.deps.clearDiscoverySelection).toHaveBeenCalledTimes(1);
-        expect(harness.deps.restoreClearedUnselectedRuntime).toHaveBeenCalledTimes(1);
+        expect(harness.deps.restoreUnselectedRuntime).toHaveBeenCalledTimes(1);
         expect(harness.deps.resumeAfterScopeTransition).toHaveBeenCalledTimes(2);
         expect(harness.deps.publishUnselectedRuntimePresentation).toHaveBeenCalledTimes(1);
     });
@@ -682,12 +631,10 @@ describe('ServerSelectionCoordinator', () => {
 
         await expect(coordinator.clearSelectedServer()).rejects.toBe(clearFailure);
 
-        expect(harness.deps.clearPersistedServerSelection).toHaveBeenCalledTimes(1);
         expect(harness.deps.restoreDiscoverySelectionSnapshot).toHaveBeenCalledTimes(1);
-        expect(harness.deps.restorePersistenceEvidence).toHaveBeenCalledTimes(1);
         expect(harness.deps.runSelectedServerInitialization).toHaveBeenCalledTimes(1);
         expect(harness.deps.resumeAfterScopeTransition).toHaveBeenCalledTimes(1);
-        expect(harness.deps.restoreClearedUnselectedRuntime).not.toHaveBeenCalled();
+        expect(harness.deps.restoreUnselectedRuntime).not.toHaveBeenCalled();
         expect(harness.deps.publishUnselectedRuntimePresentation).not.toHaveBeenCalled();
         expect(harness.deps.prepareQuarantineRuntime).not.toHaveBeenCalled();
         expect(coordinator.getQuarantineState()).toEqual({ kind: 'clear' });
@@ -721,74 +668,23 @@ describe('ServerSelectionCoordinator', () => {
             },
         });
         expect(harness.deps.prepareQuarantineRuntime).toHaveBeenCalledTimes(1);
-        expect(harness.deps.restoreClearedUnselectedRuntime).not.toHaveBeenCalled();
+        expect(harness.deps.restoreUnselectedRuntime).not.toHaveBeenCalled();
         expect(harness.deps.publishUnselectedRuntimePresentation).not.toHaveBeenCalled();
     });
 
-    it('quarantines failed clear restoration and Retry clears only after full recovery', async () => {
+    it('restores the prior selected runtime when clear fails while restoring disconnected state', async () => {
         const harness = createHarness();
-        const firstFailure = new Error('storage reconfiguration failed');
-        harness.deps.restoreClearedUnselectedRuntime
-            .mockRejectedValueOnce(firstFailure)
-            .mockResolvedValueOnce(undefined);
+        const failure = new Error('storage reconfiguration failed');
+        harness.deps.restoreUnselectedRuntime.mockRejectedValueOnce(failure);
         const coordinator = new ServerSelectionCoordinator(harness.deps);
 
-        await expect(coordinator.clearSelectedServer()).rejects.toBe(firstFailure);
-
-        expect(coordinator.getQuarantineState()).toMatchObject({
-            kind: 'quarantined',
-            phase: 'unselected_runtime_restore',
-            diagnostic: {
-                operationFailure: {
-                    step: 'clear',
-                    error: { message: 'storage reconfiguration failed' },
-                },
-                recoveryFailure: {
-                    step: 'unselected_runtime_restore',
-                    error: { message: 'storage reconfiguration failed' },
-                },
-            },
-        });
-        expect(harness.deps.resumeAfterScopeTransition).not.toHaveBeenCalled();
-
-        await expect(coordinator.retryQuarantineRecovery()).resolves.toBe('server-select');
+        await expect(coordinator.clearSelectedServer()).rejects.toBe(failure);
 
         expect(coordinator.getQuarantineState()).toEqual({ kind: 'clear' });
-        expect(harness.deps.restoreClearedUnselectedRuntime).toHaveBeenCalledTimes(2);
+        expect(harness.deps.restoreDiscoverySelectionSnapshot).toHaveBeenCalledTimes(1);
+        expect(harness.deps.runSelectedServerInitialization).toHaveBeenCalledTimes(1);
         expect(harness.deps.resumeAfterScopeTransition).toHaveBeenCalledTimes(1);
         expect(harness.deps.publishUnselectedRuntimePresentation).not.toHaveBeenCalled();
-        expect(harness.deps.releaseQuarantineRuntimeGate).toHaveBeenCalledTimes(1);
-    });
-
-    it('preserves the original clear cause when a later clear recovery Retry fails', async () => {
-        const harness = createHarness();
-        harness.deps.restoreClearedUnselectedRuntime
-            .mockRejectedValueOnce(new Error('original clear restoration failed'))
-            .mockRejectedValueOnce(new Error('retry restoration failed'));
-        const coordinator = new ServerSelectionCoordinator(harness.deps);
-        await expect(coordinator.clearSelectedServer()).rejects.toThrow(
-            'original clear restoration failed'
-        );
-
-        await expect(coordinator.retryQuarantineRecovery()).rejects.toThrow(
-            'unselected_runtime_restore'
-        );
-
-        expect(coordinator.getQuarantineState()).toMatchObject({
-            kind: 'quarantined',
-            phase: 'unselected_runtime_restore',
-            diagnostic: {
-                operationFailure: {
-                    step: 'clear',
-                    error: { message: 'original clear restoration failed' },
-                },
-                recoveryFailure: {
-                    step: 'unselected_runtime_restore',
-                    error: { message: 'retry restoration failed' },
-                },
-            },
-        });
-        expect(harness.deps.releaseQuarantineRuntimeGate).not.toHaveBeenCalled();
     });
 
     it('updates quarantine phase and safe cause when Retry fails in a later rollback step', async () => {
@@ -808,17 +704,17 @@ describe('ServerSelectionCoordinator', () => {
         const coordinator = new ServerSelectionCoordinator(harness.deps);
         await expect(coordinator.selectServer('candidate')).rejects.toThrow('discovery_restore');
 
-        harness.deps.restorePersistenceEvidence.mockImplementationOnce(() => {
-            throw Object.assign(new Error(`retry persistence failed at ${tokenUrl}`), {
+        harness.deps.runSelectedServerInitialization.mockImplementationOnce(() => {
+            throw Object.assign(new Error(`retry discovery failed at ${tokenUrl}`), {
                 payload: { token: 'must-not-escape' },
             });
         });
-        await expect(coordinator.retryQuarantineRecovery()).rejects.toThrow('persistence_restore');
+        await expect(coordinator.retryQuarantineRecovery()).rejects.toThrow('selected_runtime_restore');
 
         const state = coordinator.getQuarantineState();
         expect(state).toMatchObject({
             kind: 'quarantined',
-            phase: 'persistence_restore',
+            phase: 'selected_runtime_restore',
             diagnostic: {
                 operationFailure: {
                     step: 'selection',
@@ -829,10 +725,10 @@ describe('ServerSelectionCoordinator', () => {
                     },
                 },
                 recoveryFailure: {
-                    step: 'persistence_restore',
+                    step: 'selected_runtime_restore',
                     error: {
                         name: 'Error',
-                        message: 'retry persistence failed at [REDACTED_URL]',
+                        message: 'retry discovery failed at [REDACTED_URL]',
                     },
                 },
             },

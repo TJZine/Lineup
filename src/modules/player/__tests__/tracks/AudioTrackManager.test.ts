@@ -6,7 +6,7 @@
 
 import { AppErrorCode } from '../../../../types/app-errors';
 import { AudioTrackManager } from '../../tracks/AudioTrackManager';
-import type { AudioTrack } from '../../core/types';
+import type { AudioTrack, StreamDescriptor } from '../../core/types';
 import { isSupportedAudioCodec } from '../../../../shared/audioCodecSupport';
 
 // ============================================
@@ -81,6 +81,11 @@ function initializeWithVideo(manager: AudioTrackManager): HTMLVideoElement {
 
 describe('AudioTrackManager', () => {
     let manager: AudioTrackManager;
+    const switchTrack = (
+        trackId: string,
+        protocol: StreamDescriptor['protocol'] = 'direct',
+        signal = new AbortController().signal
+    ): Promise<void> => manager.switchTrack(trackId, protocol, signal);
     let readDtsPassthroughEnabledAndClean: jest.Mock<boolean, [boolean?]>;
 
     beforeEach(() => {
@@ -177,17 +182,17 @@ describe('AudioTrackManager', () => {
             const tracks = [createMockTrack({ id: `track-${codec}`, codec })];
             manager.setTracks(tracks);
 
-            await expect(manager.switchTrack(`track-${codec}`)).resolves.toBeUndefined();
+            await expect(switchTrack(`track-${codec}`)).resolves.toBeUndefined();
             expect(manager.getActiveTrackId()).toBe(`track-${codec}`);
         });
 
         it.each(['dts', 'truehd', 'dts-hd', 'wma', 'alac'])(
-            'should allow unsupported codec state updates when native audioTracks are unavailable: %s',
+            'allows direct reload requests without native tracks for codec %s',
             async (codec) => {
             const tracks = [createMockTrack({ id: `track-${codec}`, codec })];
             manager.setTracks(tracks);
 
-            await expect(manager.switchTrack(`track-${codec}`)).resolves.toBeUndefined();
+            await expect(switchTrack(`track-${codec}`)).resolves.toBeUndefined();
             expect(manager.getActiveTrackId()).toBe(`track-${codec}`);
             }
         );
@@ -203,7 +208,7 @@ describe('AudioTrackManager', () => {
                 createMockTrack({ id: 'track-dts', codec: 'dts', default: false }),
             ]);
 
-            await expect(manager.switchTrack('track-dts')).rejects.toMatchObject({
+            await expect(switchTrack('track-dts')).rejects.toMatchObject({
                 code: AppErrorCode.CODEC_UNSUPPORTED,
             });
         });
@@ -220,7 +225,7 @@ describe('AudioTrackManager', () => {
                 createMockTrack({ id: 'track-dts', codec: 'dts', default: false }),
             ]);
 
-            await expect(manager.switchTrack('track-dts')).resolves.toBeUndefined();
+            await expect(switchTrack('track-dts')).resolves.toBeUndefined();
             expect(manager.getActiveTrackId()).toBe('track-dts');
         });
 
@@ -236,7 +241,7 @@ describe('AudioTrackManager', () => {
                 createMockTrack({ id: 'track-dts-bogus', codec: 'dtsbogus', default: false }),
             ]);
 
-            await expect(manager.switchTrack('track-dts-bogus')).rejects.toMatchObject({
+            await expect(switchTrack('track-dts-bogus')).rejects.toMatchObject({
                 code: AppErrorCode.CODEC_UNSUPPORTED,
             });
         });
@@ -248,15 +253,15 @@ describe('AudioTrackManager', () => {
             ];
             manager.setTracks(tracks);
 
-            await expect(manager.switchTrack('track-1')).resolves.toBeUndefined();
-            await expect(manager.switchTrack('track-2')).resolves.toBeUndefined();
+            await expect(switchTrack('track-1')).resolves.toBeUndefined();
+            await expect(switchTrack('track-2')).resolves.toBeUndefined();
         });
 
         it('should skip codec check for empty string codec', async () => {
             const tracks = [createMockTrack({ id: 'track-empty', codec: '' })];
             manager.setTracks(tracks);
 
-            await expect(manager.switchTrack('track-empty')).resolves.toBeUndefined();
+            await expect(switchTrack('track-empty')).resolves.toBeUndefined();
         });
     });
 
@@ -265,14 +270,14 @@ describe('AudioTrackManager', () => {
             initializeWithVideo(manager);
             manager.setTracks([createMockTrack({ id: 'track-1' })]);
 
-            await expect(manager.switchTrack('nonexistent')).rejects.toMatchObject({
+            await expect(switchTrack('nonexistent')).rejects.toMatchObject({
                 code: AppErrorCode.TRACK_NOT_FOUND,
                 message: expect.stringContaining('nonexistent'),
             });
         });
 
         it('should throw INITIALIZATION_FAILED if video element not initialized', async () => {
-            await expect(manager.switchTrack('track-1')).rejects.toMatchObject({
+            await expect(switchTrack('track-1')).rejects.toMatchObject({
                 code: AppErrorCode.INITIALIZATION_FAILED,
                 message: expect.stringContaining('not initialized'),
             });
@@ -286,7 +291,7 @@ describe('AudioTrackManager', () => {
             ]);
 
             expect(manager.getActiveTrackId()).toBe('track-1');
-            await manager.switchTrack('track-2');
+            await switchTrack('track-2');
             expect(manager.getActiveTrackId()).toBe('track-2');
         });
 
@@ -295,7 +300,7 @@ describe('AudioTrackManager', () => {
             manager.setTracks([createMockTrack({ id: 'track-1', codec: 'aac' })]);
 
             expect(manager.getActiveTrackId()).toBe('track-1');
-            await expect(manager.switchTrack('track-1')).resolves.toBeUndefined();
+            await expect(switchTrack('track-1')).resolves.toBeUndefined();
             expect(manager.getActiveTrackId()).toBe('track-1');
         });
 
@@ -313,7 +318,7 @@ describe('AudioTrackManager', () => {
             ]);
 
             // Switch should succeed via native audioTracks
-            await expect(manager.switchTrack('track-2')).resolves.toBeUndefined();
+            await expect(switchTrack('track-2', 'hls')).resolves.toBeUndefined();
             expect(manager.getActiveTrackId()).toBe('track-2');
         });
 
@@ -330,7 +335,7 @@ describe('AudioTrackManager', () => {
 
             expect(manager.getActiveTrackId()).toBe('track-aac');
 
-            await expect(manager.switchTrack('track-dts')).rejects.toMatchObject({
+            await expect(switchTrack('track-dts')).rejects.toMatchObject({
                 code: AppErrorCode.CODEC_UNSUPPORTED,
             });
 
@@ -356,7 +361,7 @@ describe('AudioTrackManager', () => {
 
             // Capture error via .catch() to prevent unhandled rejection
             let caughtError: unknown = null;
-            const switchPromise = manager.switchTrack('track-2').catch((err) => {
+            const switchPromise = switchTrack('track-2').catch((err) => {
                 caughtError = err;
             });
 
@@ -386,7 +391,7 @@ describe('AudioTrackManager', () => {
 
             jest.useFakeTimers();
 
-            const switchPromise = manager.switchTrack('track-2').catch(() => {
+            const switchPromise = switchTrack('track-2').catch(() => {
                 // Expected to fail
             });
 
@@ -445,7 +450,7 @@ describe('AudioTrackManager', () => {
             jest.useFakeTimers();
 
             let caughtError: unknown = null;
-            const switchPromise = manager.switchTrack('track-2').catch((error) => {
+            const switchPromise = switchTrack('track-2').catch((error) => {
                 caughtError = error;
             });
 

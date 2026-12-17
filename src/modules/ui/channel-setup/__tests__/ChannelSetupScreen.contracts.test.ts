@@ -103,22 +103,12 @@ describe('ChannelSetupScreen contracts', () => {
         expect(getSelectedServerId).toHaveBeenCalled();
     });
 
-    it('keeps channel setup UI runtime errors as strings at the screen boundary', () => {
-        const contracts = readFileSync(
-            path.resolve(process.cwd(), 'src/modules/ui/channel-setup/ChannelSetupSessionContracts.ts'),
-            'utf8'
-        );
+    it('keeps app error code classification out of the setup screen', () => {
         const screen = readFileSync(
             path.resolve(process.cwd(), 'src/modules/ui/channel-setup/ChannelSetupScreen.ts'),
             'utf8'
         );
 
-        expect(contracts).toContain('loadError: string | null');
-        expect(contracts).toContain('previewError: string | null');
-        expect(contracts).toContain('reviewError: string | null');
-        expect(contracts).toContain("{ kind: 'blocked'; message: string; reason?: ChannelSetupApplyFailure }");
-        expect(contracts).toContain("{ kind: 'error'; message: string }");
-        expect(contracts).toContain('bookkeepingError?: string');
         expect(screen).not.toContain('AppErrorCode');
         expect(screen).not.toContain('getAppErrorCode');
     });

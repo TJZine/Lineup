@@ -158,8 +158,8 @@ jobs:
       - name: Verify final release candidate
         id: verify-candidate
         run: |
-          npm run verify:candidate
-          echo "digest=$(node tools/verify-release-candidate.mjs --digest-only)" >> "$GITHUB_OUTPUT"
+          digest="$(node tools/verify-release-candidate.mjs --digest-only)" || exit 1
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
       
       - name: Upload build artifacts
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'

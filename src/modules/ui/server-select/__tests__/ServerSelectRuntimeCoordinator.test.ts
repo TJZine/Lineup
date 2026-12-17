@@ -47,7 +47,6 @@ const selectedResult = (
     overrides: Partial<Extract<ServerSelectSelectionResult, { kind: 'selected' }>> = {}
 ): ServerSelectSelectionResult => ({
     kind: 'selected',
-    persistedSelection: 'updated',
     epgRefresh: { kind: 'succeeded', result: READY_EPG_REFRESH },
     ...overrides,
 });
@@ -228,28 +227,6 @@ describe('ServerSelectRuntimeCoordinator', () => {
             { emptyStateReason: 'discovery_failed' }
         );
         expect(adapter.setStatus).toHaveBeenCalledWith('Discovery failed.', '', 'error');
-    });
-
-    it('surfaces degraded successful selection details instead of generic success', async () => {
-        const server = makeServer('srv-1', 'Server One');
-        const ports = createPorts({
-            discoverServers: jest.fn().mockResolvedValue([server]),
-            selectServer: jest.fn().mockResolvedValue(selectedResult({
-                persistedSelection: 'skipped_missing_credentials',
-            })),
-        } as Partial<RuntimePorts>);
-        const { runtime, adapter } = createRuntime({ ports });
-
-        runtime.show({ allowAutoConnect: false });
-        await runtime.whenIdle();
-        runtime.selectServer(server);
-        await runtime.whenIdle();
-
-        expect(adapter.setStatus).toHaveBeenLastCalledWith(
-            'Connected to Server One.',
-            'Connected, but saved-server preference was not updated because credentials are unavailable.',
-            'success'
-        );
     });
 
     it('uses warning tone when selection succeeds but guide refresh fails', async () => {

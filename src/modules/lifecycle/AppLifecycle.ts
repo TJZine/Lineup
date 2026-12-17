@@ -2,23 +2,14 @@ import type { IAppLifecycle } from './interfaces';
 import type {
     AppPhase,
     AppError,
-    PersistentState,
     AppLifecycleState,
-    MemoryUsage,
     LifecycleEventMap,
     LifecycleCallback,
     LifecycleAppError,
 } from './types';
 import { AppErrorCode } from '../../types/app-errors';
-import {
-    FutureLifecycleStateVersionError,
-    LifecycleStateStore,
-} from './LifecycleStateStore';
 import { LifecycleErrorMessageCatalog } from './LifecycleErrorMessageCatalog';
 import { LifecycleConnectivityMonitor } from './LifecycleConnectivityMonitor';
-import { LifecycleMemoryMonitor } from './LifecycleMemoryMonitor';
-import { LifecycleStatePersistenceQueue } from './LifecycleStatePersistenceQueue';
-import { LifecycleAsyncErrorReporter } from './LifecycleAsyncErrorReporter';
 import { EventEmitter } from '../../utils/EventEmitter';
 import type { IDisposable } from '../../utils/interfaces';
 import {
@@ -30,12 +21,8 @@ import { createWebOsPlatformServices } from '../../platform';
 
 export class AppLifecycle implements IAppLifecycle {
     private readonly _emitter: EventEmitter<LifecycleEventMap>;
-    private readonly _lifecycleStateStore: LifecycleStateStore;
     private readonly _errorMessages: LifecycleErrorMessageCatalog;
-    private readonly _statePersistenceQueue: LifecycleStatePersistenceQueue;
     private readonly _connectivityMonitor: LifecycleConnectivityMonitor;
-    private readonly _memoryMonitor: LifecycleMemoryMonitor;
-    private readonly _asyncErrorReporter: LifecycleAsyncErrorReporter;
 
     private _phase: AppPhase = 'initializing';
     private _isVisible: boolean = true;
@@ -56,48 +43,15 @@ export class AppLifecycle implements IAppLifecycle {
     private _shutdownStarted: boolean = false;
 
     constructor(
-        lifecycleStateStore?: LifecycleStateStore,
         errorMessages?: LifecycleErrorMessageCatalog,
         lifecycleService?: PlatformLifecycleService
     ) {
         this._emitter = new EventEmitter<LifecycleEventMap>();
-        this._lifecycleStateStore = lifecycleStateStore !== undefined ? lifecycleStateStore : new LifecycleStateStore();
         this._errorMessages = errorMessages ?? new LifecycleErrorMessageCatalog();
         this._lifecycleService = lifecycleService ?? createWebOsPlatformServices().lifecycle;
-        this._statePersistenceQueue = new LifecycleStatePersistenceQueue({
-            lifecycleStateStore: this._lifecycleStateStore,
-            buildState: (): PersistentState => this._buildCurrentState(),
-            emitPersistenceWarning: (warning): void => {
-                this._emitter.emit('persistenceWarning', warning);
-            },
-        });
-        this._asyncErrorReporter = new LifecycleAsyncErrorReporter({
-            emitAsyncError: (payload): void => {
-                this._emitter.emit('asyncError', payload);
-            },
-            reportError: (error): void => {
-                this.reportError(error);
-            },
-        });
-        this._connectivityMonitor = new LifecycleConnectivityMonitor({
-            onNetworkChange: ({ isAvailable }): void => {
-                this._isNetworkAvailable = isAvailable;
-                this._emitter.emit('networkChange', { isAvailable });
-            },
-            onNetworkWarning: (warning): void => {
-                this._emitter.emit('networkWarning', warning);
-            },
-            reportAsyncError: (error, context): void => {
-                this._handleAsyncError(error, context);
-            },
-        });
-        this._memoryMonitor = new LifecycleMemoryMonitor({
-            onMemoryWarning: (warning): void => {
-                this._emitter.emit('memoryWarning', warning);
-            },
-            clearCaches: (): void => {
-                this.performMemoryCleanup();
-            },
+        this._connectivityMonitor = new LifecycleConnectivityMonitor(({ isAvailable }): void => {
+            this._isNetworkAvailable = isAvailable;
+            this._emitter.emit('networkChange', { isAvailable });
         });
     }
 
@@ -110,33 +64,8 @@ export class AppLifecycle implements IAppLifecycle {
         this._setupVisibilityListeners();
         this._connectivityMonitor.setupListeners();
 
-        const initialNetworkAvailability = navigator.onLine;
-        this._isNetworkAvailable = initialNetworkAvailability;
-        this._connectivityMonitor.setInitialAvailability(initialNetworkAvailability);
-
-        this._memoryMonitor.startMonitoring();
-        this._connectivityMonitor.startMonitoring();
-
-        const loadResult = this._lifecycleStateStore.load();
-        if (loadResult.kind === 'future-version') {
-            this._statePersistenceQueue.blockSaves(
-                new FutureLifecycleStateVersionError(loadResult.version)
-            );
-        }
-
-        // Auth is managed by PlexAuth storage; initialization settles in authenticating
-        // before restored-state observers run so the phase contract is coherent.
+        this._isNetworkAvailable = navigator.onLine;
         await this._transitionPhase('authenticating');
-
-        if (loadResult.kind === 'loaded') {
-            this._emitter.emit('stateRestored', loadResult.state);
-        } else if (loadResult.kind === 'future-version') {
-            this._emitter.emit('persistenceWarning', {
-                message: 'Lifecycle state was created by a newer Lineup version and was preserved; saving is disabled',
-                isQuotaError: false,
-                timestamp: Date.now(),
-            });
-        }
     }
 
     public async shutdown(): Promise<void> {
@@ -155,20 +84,10 @@ export class AppLifecycle implements IAppLifecycle {
             TIMING_CONFIG.CALLBACK_TIMEOUT_MS
         );
 
-        // Final shutdown must flush any debounced save left outside phase transitions.
-        await this._statePersistenceQueue.flush({ finalShutdown: true });
-
-        this._memoryMonitor.stopMonitoring();
-        this._connectivityMonitor.stopMonitoring();
-
         this._removeVisibilityListeners();
         this._connectivityMonitor.removeListeners();
 
         this._emitter.removeAllListeners();
-    }
-
-    public saveState(): Promise<void> {
-        return this._statePersistenceQueue.saveState();
     }
 
     public onPause(callback: LifecycleCallback): IDisposable {
@@ -185,18 +104,6 @@ export class AppLifecycle implements IAppLifecycle {
 
     public isNetworkAvailable(): boolean {
         return this._isNetworkAvailable;
-    }
-
-    public async checkNetworkStatus(): Promise<boolean> {
-        return this._connectivityMonitor.checkNetworkStatus();
-    }
-
-    public getMemoryUsage(): MemoryUsage {
-        return this._memoryMonitor.getMemoryUsage();
-    }
-
-    public performMemoryCleanup(): void {
-        this._emitter.emit('clearCaches', undefined);
     }
 
     public getPhase(): AppPhase {
@@ -258,9 +165,6 @@ export class AppLifecycle implements IAppLifecycle {
         if (validTransitions && !validTransitions.includes(phase)) {
             return false;
         }
-
-        // State is flushed before emitting the phase change contract.
-        await this._flushPendingStateBestEffort();
 
         const from = this._phase;
         this._phase = phase;
@@ -336,9 +240,6 @@ export class AppLifecycle implements IAppLifecycle {
         this._isVisible = false;
         this._emitter.emit('visibilityChange', { isVisible: false });
 
-        // Backgrounding is a persistence boundary on TV platforms.
-        await this._flushPendingStateBestEffort();
-
         await this._executeCallbacksWithTimeout(
             this._pauseCallbacks,
             TIMING_CONFIG.CALLBACK_TIMEOUT_MS
@@ -372,14 +273,6 @@ export class AppLifecycle implements IAppLifecycle {
             if (!this._isVisible) {
                 await this._transitionPhase('backgrounded');
             }
-        }
-    }
-
-    private async _flushPendingStateBestEffort(): Promise<void> {
-        try {
-            await this._statePersistenceQueue.flush();
-        } catch {
-            // Ordinary lifecycle transitions should continue after the queue emits a persistence warning.
         }
     }
 
@@ -437,21 +330,4 @@ export class AppLifecycle implements IAppLifecycle {
         };
     }
 
-    private _handleAsyncError(error: unknown, context: string): void {
-        this._asyncErrorReporter.handle(error, context);
-    }
-
-    private _buildCurrentState(): PersistentState {
-        const loadResult = this._lifecycleStateStore.load();
-        const existingState = loadResult.kind === 'loaded'
-            ? loadResult.state
-            : this._lifecycleStateStore.createDefaultState();
-
-        // Return lifecycle-owned state with updated timestamp.
-        // Other modules own their own persistence boundaries and keys.
-        return {
-            ...existingState,
-            lastUpdated: Date.now(),
-        };
-    }
 }

@@ -136,6 +136,7 @@ export interface ChannelSetupPreview {
     estimates: ChannelSetupEstimates;
     warnings: string[];
     reachedMaxChannels: boolean;
+    excludedByLimit: number;
     status?: ChannelSetupPreviewStatus;
     message?: string;
     failureReason?: ChannelSetupPreviewFailureReason;

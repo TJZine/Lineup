@@ -66,7 +66,6 @@ const makeResolvedContent = (
         totalDurationMs: 0,
     },
     items: [],
-    orderedItems: [],
     totalDurationMs: 0,
     resolvedAt,
 });
@@ -135,7 +134,6 @@ const makeHarness = (): RolloverHarness => {
                 channelId,
                 channelSnapshot: channel,
                 items: [],
-                orderedItems: [],
                 totalDurationMs: 0,
                 resolvedAt: nowRef.value,
             })

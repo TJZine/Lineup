@@ -70,11 +70,8 @@ export type RefreshMetrics = {
     immediateReadyChannelIds: Set<string>;
     immediateFastReadyChannelIds: Set<string>;
     backgroundLoadedChannelIds: Set<string>;
-    backgroundFastReadyChannelIds: Set<string>;
     visibleReadyChannelIds: Set<string>;
     visibleUnavailableChannelIds: Set<string>;
-    immediateLoadedCount: number;
-    backgroundLoadedCount: number;
     failedChannelCount: number;
     firstVisibleScheduleReadyMs: number | null;
     allVisibleRowsSettledMs: number | null;

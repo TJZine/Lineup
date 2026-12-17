@@ -59,11 +59,13 @@ export class PlexDiscoverySelectionContext {
     }
 
     advance(): PlexDiscoverySelectionCapture {
-        this._receiptController.abort();
+        const priorReceiptController = this._receiptController;
         this._generation += 1;
         this._selectionGeneration += 1;
         this._receiptController = new AbortController();
-        return this.capture();
+        const capture = this.capture();
+        priorReceiptController.abort();
+        return capture;
     }
 
     advanceStorageNamespace(): PlexDiscoverySelectionCapture {
@@ -85,13 +87,14 @@ export class PlexDiscoverySelectionContext {
         capture: PlexDiscoverySelectionCapture
     ): PlexDiscoverySelectionCapture {
         this.assertCurrent(capture);
-        this._receiptController.abort();
+        const priorReceiptController = this._receiptController;
         this._receiptController = new AbortController();
         const commitCapture = Object.freeze({});
         this._captures.set(commitCapture, {
             contextGeneration: this._generation,
             selectionGeneration: this._selectionGeneration,
         });
+        priorReceiptController.abort();
         return commitCapture;
     }
 

@@ -7,32 +7,20 @@ import type {
 } from './OrchestratorCoordinatorContracts';
 import {
     buildChannelSetupOwners,
-    buildChannelSetupInput,
     buildEpgCoordinator,
-    buildEpgCoordinatorInput,
     bindEpgVisibleRangeChange,
 } from './EpgChannelSetupCoordinatorAssembly';
 import {
     buildMiniGuideCoordinator,
-    buildMiniGuideCoordinatorInput,
     buildNavigationCoordinator,
-    buildNavigationCoordinatorInput,
 } from './NavigationModalCoordinatorAssembly';
-import {
-    buildNowPlayingDebugManager,
-    buildNowPlayingDebugManagerInput,
-} from './NowPlayingDebugCoordinatorAssembly';
+import { buildNowPlayingDebugManager } from './NowPlayingDebugCoordinatorAssembly';
 import {
     buildChannelTransitionCoordinator,
-    buildChannelTransitionCoordinatorInput,
     buildChannelTuningCoordinator,
-    buildChannelTuningInput,
     buildPlaybackOptionsCoordinator,
-    buildPlaybackOptionsCoordinatorInput,
     buildPlaybackRecovery,
-    buildPlaybackRecoveryInput,
     buildPlayerOsdCoordinator,
-    buildPlayerOsdCoordinatorInput,
 } from './PlaybackOsdCoordinatorAssembly';
 
 export type {
@@ -91,21 +79,20 @@ export function createOrchestratorCoordinatorAssemblyInput(
 export function createOrchestratorCoordinators(
     input: OrchestratorCoordinatorAssemblyInput
 ): OrchestratorCoordinators {
-    const epgInput = buildEpgCoordinatorInput(input);
-    const epgCoordinator = buildEpgCoordinator(epgInput);
-    bindEpgVisibleRangeChange(epgInput, epgCoordinator);
+    const epgCoordinator = buildEpgCoordinator(input);
+    bindEpgVisibleRangeChange(input.config, epgCoordinator);
 
-    const channelSetupOwners = buildChannelSetupOwners(buildChannelSetupInput(input), epgCoordinator);
+    const channelSetupOwners = buildChannelSetupOwners(input, epgCoordinator);
 
     let playerOsdCoordinator: PlayerOsdCoordinator | null = null;
     const nowPlayingDebugManager = buildNowPlayingDebugManager(
-        buildNowPlayingDebugManagerInput(input),
+        input,
         () => playerOsdCoordinator
     );
 
     let playbackOptionsCoordinator: PlaybackOptionsCoordinator | null = null;
     playerOsdCoordinator = buildPlayerOsdCoordinator(
-        buildPlayerOsdCoordinatorInput(input),
+        input,
         (section) => {
             if (!playbackOptionsCoordinator) {
                 throw new Error('Playback options policy is not initialized');
@@ -115,22 +102,20 @@ export function createOrchestratorCoordinators(
         () => nowPlayingDebugManager.buildNowPlayingStreamDebugText()
     );
 
-    const miniGuideCoordinator = buildMiniGuideCoordinator(buildMiniGuideCoordinatorInput(input));
-    const channelTransitionCoordinator = buildChannelTransitionCoordinator(
-        buildChannelTransitionCoordinatorInput(input)
-    );
-    const playbackRecovery = buildPlaybackRecovery(buildPlaybackRecoveryInput(input));
+    const miniGuideCoordinator = buildMiniGuideCoordinator(input);
+    const channelTransitionCoordinator = buildChannelTransitionCoordinator(input);
+    const playbackRecovery = buildPlaybackRecovery(input);
     playbackOptionsCoordinator = buildPlaybackOptionsCoordinator(
-        buildPlaybackOptionsCoordinatorInput(input),
+        input,
         playbackRecovery,
         () => playerOsdCoordinator.refreshIfVisible()
     );
     const channelTuning = buildChannelTuningCoordinator(
-        buildChannelTuningInput(input),
+        input,
         playbackRecovery,
         channelTransitionCoordinator
     );
-    const navigationCoordinator = buildNavigationCoordinator(buildNavigationCoordinatorInput(input), {
+    const navigationCoordinator = buildNavigationCoordinator(input, {
         epgCoordinator,
         channelSetup: channelSetupOwners.coordinator,
         playerOsdCoordinator,
