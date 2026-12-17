@@ -101,6 +101,27 @@ describe('Studio with real remote and navigation focus', () => {
         expect(container.querySelector('select')).toBeNull();
     });
 
+    it('moves past unavailable skip settings in edit and create without toggling them', () => {
+        for (const request of [
+            { kind: 'inspect', channelId: 'saved', expectedBase: { generation: 1, revision: 2 } },
+            { kind: 'create' },
+        ] as const) {
+            screen.show(request);
+            const before = {
+                skipIntros: screen.session.draft?.channel.skipIntros,
+                skipCredits: screen.session.draft?.channel.skipCredits,
+            };
+            expect(container.querySelector('#studio-skip-intros')?.lastElementChild?.textContent).toBe('Unavailable');
+            expect(container.querySelector('#studio-skip-credits')?.lastElementChild?.textContent).toBe('Unavailable');
+            expect(container.querySelector('#studio-skip-intros button, #studio-skip-credits button')).toBeNull();
+            nav.setFocus('studio-filters');
+            press(40); expect(document.activeElement?.id).toBe('studio-description');
+            press(38); expect(document.activeElement?.id).toBe('studio-filters');
+            expect(screen.session.draft?.channel.skipIntros).toBe(before?.skipIntros);
+            expect(screen.session.draft?.channel.skipCredits).toBe(before?.skipCredits);
+        }
+    });
+
     it('keeps IME composition mounted and restores its completed value before local Back', () => {
         nav.setFocus('studio-name'); press(13);
         const input = container.querySelector<HTMLInputElement>('#studio-name-edit');

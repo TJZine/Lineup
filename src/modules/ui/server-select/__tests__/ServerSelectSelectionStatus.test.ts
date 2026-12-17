@@ -18,7 +18,6 @@ const selected = (
     overrides: Partial<Extract<ServerSelectSelectionResult, { kind: 'selected' }>> = {}
 ): Extract<ServerSelectSelectionResult, { kind: 'selected' }> => ({
     kind: 'selected',
-    persistedSelection: 'updated',
     epgRefresh: { kind: 'succeeded', result: READY_REFRESH },
     ...overrides,
 });
@@ -35,11 +34,6 @@ describe('ServerSelectSelectionStatus', () => {
         }))).toBe('Connected, but guide refresh needs retry.');
     });
 
-    it('prioritizes persistence warnings while preserving successful tone', () => {
-        const result = selected({ persistedSelection: 'skipped_missing_credentials' });
-        expect(getSelectedServerStatusTone(result)).toBe('success');
-        expect(getSelectedServerStatusDetail(result)).toContain('credentials are unavailable');
-    });
 
     it('describes degraded and local-superseded refresh outcomes', () => {
         expect(getSelectedServerStatusDetail(selected({

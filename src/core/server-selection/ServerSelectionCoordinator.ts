@@ -1,7 +1,9 @@
+import type { PlexAuthValidationGuard, PlexStoredCredentialsValidationResult } from '../../modules/plex/auth';
 import type {
     PlexDiscoverySelectedServerSnapshot,
     PlexDiscoverySelectionReceipt,
     PlexDiscoverySignalOptions,
+    PlexServerSelectionOptions,
     PlexServerSelectionResult,
 } from '../../modules/plex/discovery';
 import { RetainedOperationContext, type OperationContextUpstream } from '../../utils/RetainedOperationContext';
@@ -9,10 +11,6 @@ import type { SelectedServerInitializationResult } from '../initialization/Initi
 import type { InitializationSelectedServerLineage } from '../initialization/InitializationStartupHandoff';
 import { throwIfSelectionAborted } from './ServerSelectionAbort';
 import { readAbortSignalReason } from '../../utils/abortSignalReason';
-import type {
-    SelectedServerPersistenceEvidence,
-    SelectedServerPersistenceProof,
-} from './SelectedServerPersistenceAdapter';
 import {
     SelectedServerQuarantineRecoveryState,
     type SelectedServerQuarantineCommandState,
@@ -26,51 +24,37 @@ import {
     withSelectedServerPreparationFailures,
     type SelectedServerRecoveryDiagnostic,
 } from './SelectedServerRecoveryDiagnostics';
-import type {
-    OrchestratorServerSelectionResult,
-    SelectedServerPersistenceResult,
-} from './ServerSelectionTypes';
+import { classifyPlexDiscoverySelectionSnapshot } from '../../modules/plex/discovery/PlexDiscoverySelectionSnapshot';
+import type { ServerSelectionResult } from '../../shared/serverSelection';
 import { createSelectedServerTransactionOperation } from './SelectedServerTransactionOperation';
-import { restoreSelectedServerRuntime } from './SelectedServerRuntimeRestoration';
-import {
-    assertSelectedServerRollbackScopeCoherent,
-    classifySelectedServerRollbackScope,
-} from './SelectedServerScopeCoherence';
 
 type CurrentOperation = OperationContextUpstream & { signal: AbortSignal };
 export interface ServerSelectionCoordinatorDeps {
     captureDiscoverySelectionSnapshot(): PlexDiscoverySelectedServerSnapshot;
     restoreDiscoverySelectionSnapshot(
-        snapshot: PlexDiscoverySelectedServerSnapshot
+        snapshot: PlexDiscoverySelectedServerSnapshot,
+        assertCurrent: () => void
     ): PlexDiscoverySelectionReceipt;
     getSelectionReceiptSignal(receipt: PlexDiscoverySelectionReceipt): AbortSignal;
     assertSelectionReceiptCurrent(receipt: PlexDiscoverySelectionReceipt): void;
-    capturePersistenceEvidence(): SelectedServerPersistenceEvidence;
-    persistCandidateSelection(
-        evidence: SelectedServerPersistenceEvidence,
-        serverId: string,
-        serverUri: string
-    ): SelectedServerPersistenceProof;
-    clearPersistedServerSelection(
-        evidence: SelectedServerPersistenceEvidence
-    ): SelectedServerPersistenceProof;
-    clearDiscoverySelection(): void;
-    restorePersistenceEvidence(evidence: SelectedServerPersistenceEvidence): SelectedServerPersistenceProof;
-    assertPersistenceEvidenceCurrent(evidence: SelectedServerPersistenceEvidence): void;
-    selectServer(serverId: string, options?: PlexDiscoverySignalOptions): Promise<PlexServerSelectionResult>;
-    getSelectedServerUri(): string | null;
+    validateServerSelection(signal: AbortSignal): Promise<PlexStoredCredentialsValidationResult | null>;
+    captureCredentialIdentity(): OperationContextUpstream | null;
+    clearDiscoverySelection(
+        snapshot: PlexDiscoverySelectedServerSnapshot,
+        assertCurrent: () => void
+    ): PlexDiscoverySelectionReceipt;
+    selectServer(serverId: string, options?: PlexServerSelectionOptions): Promise<PlexServerSelectionResult>;
     suspendAndDrainForScopeTransition(): Promise<void>;
     resumeAfterScopeTransition(): void;
     beginSelectedServerLineage(): InitializationSelectedServerLineage;
     releaseSelectedServerLineage(lineage: InitializationSelectedServerLineage): void;
     getSupersedingStartupHandoff(lineage: InitializationSelectedServerLineage): Promise<void> | null;
     runSelectedServerInitialization(options: {
-        startupLineage: InitializationSelectedServerLineage;
+        authGuard: PlexAuthValidationGuard;
         operation: CurrentOperation;
         commitOperation: CurrentOperation;
     }): Promise<SelectedServerInitializationResult>;
     restoreUnselectedRuntime(operation: CurrentOperation): Promise<void>;
-    restoreClearedUnselectedRuntime(): Promise<void>;
     publishUnselectedRuntimePresentation(): void;
     prepareQuarantineRuntime(): Promise<void>;
     releaseQuarantineRuntimeGate(): void;
@@ -86,7 +70,7 @@ export class ServerSelectionCoordinator {
     selectServer(
         serverId: string,
         options?: PlexDiscoverySignalOptions
-    ): Promise<OrchestratorServerSelectionResult> {
+    ): Promise<ServerSelectionResult> {
         return this._enqueue(async () => {
             this._quarantine.assertSelectionAllowed();
             return this._selectServerTransaction(serverId, options);
@@ -96,26 +80,37 @@ export class ServerSelectionCoordinator {
     clearSelectedServer(): Promise<void> {
         return this._enqueue(async () => {
             this._quarantine.assertSelectionAllowed();
-            const discoverySnapshot = this._deps.captureDiscoverySelectionSnapshot();
-            const evidence = this._deps.capturePersistenceEvidence();
-            this._deps.clearPersistedServerSelection(evidence);
+            const identity = this._deps.captureCredentialIdentity();
+            if (!identity) throw new Error('Plex credentials are unavailable.');
+            const snapshot = this._captureReadableSnapshot();
+            const startupLineage = this._deps.beginSelectedServerLineage();
+            const assertCurrent = (): void => {
+                startupLineage.assertCurrent();
+                identity.assertCurrent();
+                startupLineage.assertCurrent();
+            };
+            let operation: RetainedOperationContext | null = null;
             try {
-                this._deps.clearDiscoverySelection();
-            } catch (error: unknown) {
-                await this._rollbackOrQuarantine(
-                    discoverySnapshot,
-                    evidence,
-                    error,
-                    'clear'
-                );
-                throw error;
-            }
-            try {
-                await this._deps.restoreClearedUnselectedRuntime();
+                assertCurrent();
+                await this._deps.suspendAndDrainForScopeTransition();
+                assertCurrent();
+                const receipt = this._deps.clearDiscoverySelection(snapshot, assertCurrent);
+                operation = this._createOperation(receipt, [startupLineage, identity]);
+                await this._deps.restoreUnselectedRuntime(operation);
+                operation.assertCurrent();
                 this._deps.resumeAfterScopeTransition();
+                operation.assertCurrent();
             } catch (error: unknown) {
-                await this._enterQuarantine(this._createClearedRuntimeRecovery(error));
+                try {
+                    startupLineage.assertCurrent();
+                } catch {
+                    await this._handleSupersessionOrQuarantine(startupLineage, snapshot, identity, error, 'clear');
+                }
+                await this._rollbackOrQuarantine(snapshot, identity, error, 'clear');
                 throw error;
+            } finally {
+                operation?.release();
+                this._deps.releaseSelectedServerLineage(startupLineage);
             }
             this._deps.publishUnselectedRuntimePresentation();
         });
@@ -144,7 +139,7 @@ export class ServerSelectionCoordinator {
     private async _selectServerTransaction(
         serverId: string,
         options?: PlexDiscoverySignalOptions
-    ): Promise<OrchestratorServerSelectionResult> {
+    ): Promise<ServerSelectionResult> {
         throwIfSelectionAborted(options?.signal);
         const startupLineage = this._deps.beginSelectedServerLineage();
         const preDiscoveryOperation = this._createPreDiscoveryOperation(
@@ -167,49 +162,57 @@ export class ServerSelectionCoordinator {
         serverId: string,
         startupLineage: InitializationSelectedServerLineage,
         preDiscoveryOperation: RetainedOperationContext
-    ): Promise<OrchestratorServerSelectionResult> {
-        const discoverySnapshot = this._deps.captureDiscoverySelectionSnapshot();
-        const evidence = this._deps.capturePersistenceEvidence();
+    ): Promise<ServerSelectionResult> {
+        const identity = this._deps.captureCredentialIdentity();
+        if (!identity) return { kind: 'selection_failed', reason: 'auth_required' };
+        const discoverySnapshot = this._captureReadableSnapshot();
+        let authGuard: PlexAuthValidationGuard | undefined;
+        const assertCurrent = (): void => {
+            preDiscoveryOperation.assertCurrent();
+            authGuard?.assertCurrent();
+            identity.assertCurrent();
+            preDiscoveryOperation.assertCurrent();
+        };
         let result: PlexServerSelectionResult | null = null;
         let operation: RetainedOperationContext | null = null;
         let commitOperation: RetainedOperationContext | null = null;
         let rollbackAttempted = false;
+        let preparationRejectedBeforeDrain = false;
+        assertCurrent();
         try {
             result = await this._deps.selectServer(serverId, {
                 signal: preDiscoveryOperation.signal,
+                assertCurrent,
+                beforeCommit: async (): Promise<void> => {
+                    try {
+                        assertCurrent();
+                        const validation = await this._deps.validateServerSelection(preDiscoveryOperation.signal);
+                        if (validation?.kind !== 'account_fallback_valid') preDiscoveryOperation.assertCurrent();
+                        if (validation?.kind !== 'active_valid') throw new SelectionAuthenticationRequired();
+                        authGuard = validation.guard;
+                        assertCurrent();
+                    } catch (error: unknown) {
+                        preparationRejectedBeforeDrain = true;
+                        throw error;
+                    }
+                    await this._deps.suspendAndDrainForScopeTransition();
+                    assertCurrent();
+                },
             });
-            preDiscoveryOperation.assertCurrent();
-            if (result.kind !== 'selected') {
-                rollbackAttempted = true;
-                await this._rollbackOrQuarantine(
-                    discoverySnapshot,
-                    evidence,
-                    new Error(`Server selection failed: ${
-                        result.kind === 'server_not_found' ? 'server_not_found' : result.reason
-                    }`)
-                );
+            if (result.kind === 'server_not_found' || result.kind === 'connection_unavailable') {
+                assertCurrent();
                 return {
                     kind: 'selection_failed',
                     reason: result.kind === 'server_not_found' ? 'server_not_found' : result.reason,
                 };
             }
 
-            operation = this._createOperation(result.receipt, evidence, undefined, true, [
-                preDiscoveryOperation,
-            ]);
-            operation.assertCurrent();
-            await this._deps.suspendAndDrainForScopeTransition();
-            operation.assertCurrent();
-            const serverUri = this._deps.getSelectedServerUri();
-            if (!serverUri) throw new Error('Selected Plex server URI is unavailable.');
-            const proof = this._deps.persistCandidateSelection(evidence, serverId, serverUri);
-            operation.assertCurrent();
-            commitOperation = this._createOperation(result.receipt, evidence, undefined, true, [
-                startupLineage,
-            ]);
+            operation = this._createOperation(result.receipt, [preDiscoveryOperation, identity]);
+            commitOperation = this._createOperation(result.receipt, [startupLineage, identity]);
             commitOperation.assertCurrent();
+            if (!authGuard) throw new Error('Server selection committed without credential validation.');
             const initialized = await this._deps.runSelectedServerInitialization({
-                startupLineage,
+                authGuard,
                 operation,
                 commitOperation,
             });
@@ -219,15 +222,15 @@ export class ServerSelectionCoordinator {
                 commitOperation.assertCurrent();
                 return {
                     kind: 'selected',
-                    persistedSelection: this._candidatePublicResult(proof),
                     epgRefresh: initialized.payload.epgRefresh,
                 };
             }
+            startupLineage.assertCurrent();
             rollbackAttempted = true;
             const selectionFailure = initialized.kind === 'failed'
                 ? initialized.error
                 : new Error(`Selected-server initialization stopped: ${initialized.reason}`);
-            await this._rollbackOrQuarantine(discoverySnapshot, evidence, selectionFailure);
+            await this._rollbackOrQuarantine(discoverySnapshot, identity, selectionFailure);
             if (initialized.kind === 'failed') throw initialized.error;
             preDiscoveryOperation.assertCurrent();
             if (initialized.reason === 'auth_required') {
@@ -238,14 +241,24 @@ export class ServerSelectionCoordinator {
             }
             throw createSelectionSupersededError();
         } catch (error: unknown) {
-            if (!rollbackAttempted) {
+            if (
+                preparationRejectedBeforeDrain
+                || result?.kind === 'server_not_found'
+                || result?.kind === 'connection_unavailable'
+            ) {
+                const handoff = this._deps.getSupersedingStartupHandoff(startupLineage);
+                if (handoff) await handoff;
+                if (error instanceof SelectionAuthenticationRequired) {
+                    return { kind: 'selection_failed', reason: 'auth_required' };
+                }
+            } else if (!rollbackAttempted) {
                 try {
                     startupLineage.assertCurrent();
                 } catch {
                     await this._handleSupersessionOrQuarantine(
                         startupLineage,
                         discoverySnapshot,
-                        evidence,
+                        identity,
                         error
                     );
                 }
@@ -256,18 +269,26 @@ export class ServerSelectionCoordinator {
                         await this._handleSupersessionOrQuarantine(
                             startupLineage,
                             discoverySnapshot,
-                            evidence,
+                            identity,
                             error
                         );
                     }
                 }
-                await this._rollbackOrQuarantine(discoverySnapshot, evidence, error);
+                await this._rollbackOrQuarantine(discoverySnapshot, identity, error);
             }
             throw error;
         } finally {
             commitOperation?.release();
             operation?.release();
         }
+    }
+
+    private _captureReadableSnapshot(): PlexDiscoverySelectedServerSnapshot {
+        const snapshot = this._deps.captureDiscoverySelectionSnapshot();
+        if (snapshot.storedServerId === undefined) {
+            throw new Error('Saved Plex server preference is unavailable.');
+        }
+        return snapshot;
     }
 
     private _createPreDiscoveryOperation(
@@ -288,8 +309,9 @@ export class ServerSelectionCoordinator {
     private async _handleSupersessionOrQuarantine(
         startupLineage: InitializationSelectedServerLineage,
         discoverySnapshot: PlexDiscoverySelectedServerSnapshot,
-        evidence: SelectedServerPersistenceEvidence,
-        originalError: unknown
+        identity: OperationContextUpstream,
+        originalError: unknown,
+        operationStep: 'selection' | 'clear' = 'selection'
     ): Promise<never> {
         const handoff = this._deps.getSupersedingStartupHandoff(startupLineage);
         if (handoff) {
@@ -299,47 +321,41 @@ export class ServerSelectionCoordinator {
         const recoveryFailure = new Error('Selected-server scope was superseded without a startup handoff.');
         await this._enterQuarantine(this._createRollbackRecovery(
             discoverySnapshot,
-            evidence,
+            identity,
             originalError,
             recoveryFailure,
-            'discovery_restore'
+            'discovery_restore',
+            operationStep
         ));
         throw originalError;
     }
 
     private _createOperation(
         receipt: PlexDiscoverySelectionReceipt,
-        evidence: SelectedServerPersistenceEvidence,
-        callerSignal?: AbortSignal | null,
-        includePersistenceEvidence = true,
-        upstreams: readonly OperationContextUpstream[] = []
+        upstreams: readonly OperationContextUpstream[]
     ): RetainedOperationContext {
         return createSelectedServerTransactionOperation({
             receipt,
-            evidence,
-            ...(callerSignal ? { callerSignal } : {}),
-            includePersistenceEvidence,
             getSelectionReceiptSignal: this._deps.getSelectionReceiptSignal,
             assertSelectionReceiptCurrent: this._deps.assertSelectionReceiptCurrent,
-            assertPersistenceEvidenceCurrent: this._deps.assertPersistenceEvidenceCurrent,
             upstreams,
         });
     }
 
     private async _rollbackOrQuarantine(
         snapshot: PlexDiscoverySelectedServerSnapshot,
-        evidence: SelectedServerPersistenceEvidence,
+        identity: OperationContextUpstream,
         operationFailure: unknown,
         operationStep: 'selection' | 'clear' = 'selection'
     ): Promise<void> {
         try {
-            const presentation = await this._restorePreviousScope(snapshot, evidence);
+            const presentation = await this._restorePreviousScope(snapshot, identity);
             this._publishRecoveryPresentation(presentation);
         } catch (error: unknown) {
             const phase = getRecoveryFailurePhase(error);
             await this._enterQuarantine(this._createRollbackRecovery(
                 snapshot,
-                evidence,
+                identity,
                 operationFailure,
                 error,
                 phase,
@@ -351,7 +367,7 @@ export class ServerSelectionCoordinator {
 
     private _createRollbackRecovery(
         snapshot: PlexDiscoverySelectedServerSnapshot,
-        evidence: SelectedServerPersistenceEvidence,
+        identity: OperationContextUpstream,
         operationFailure: unknown,
         recoveryFailure: unknown,
         phase: SelectedServerQuarantinePhase,
@@ -368,12 +384,12 @@ export class ServerSelectionCoordinator {
             diagnostic,
             retry: async (priorDiagnostic): Promise<SelectedServerQuarantineRecoveryPresentation> => {
                 try {
-                    return await this._restorePreviousScope(snapshot, evidence);
+                    return await this._restorePreviousScope(snapshot, identity);
                 } catch (error: unknown) {
                     const retryPhase = getRecoveryFailurePhase(error);
                     const nextRecovery = this._createRollbackRecovery(
                         snapshot,
-                        evidence,
+                        identity,
                         operationFailure,
                         error,
                         retryPhase,
@@ -384,39 +400,6 @@ export class ServerSelectionCoordinator {
                         priorDiagnostic
                     ));
                     throw error;
-                }
-            },
-        };
-    }
-
-    private _createClearedRuntimeRecovery(
-        operationFailure: unknown,
-        recoveryFailure: unknown = operationFailure
-    ): SelectedServerQuarantineRecovery {
-        const diagnostic = createSelectedServerRecoveryDiagnostic(
-            'clear',
-            operationFailure,
-            'unselected_runtime_restore',
-            recoveryFailure
-        );
-        return {
-            phase: 'unselected_runtime_restore',
-            diagnostic,
-            retry: async (priorDiagnostic): Promise<SelectedServerQuarantineRecoveryPresentation> => {
-                try {
-                    await this._deps.restoreClearedUnselectedRuntime();
-                    this._deps.resumeAfterScopeTransition();
-                    return 'server-select';
-                } catch (error: unknown) {
-                    const nextRecovery = this._createClearedRuntimeRecovery(
-                        operationFailure,
-                        error
-                    );
-                    this._quarantine.enter(this._retainPreparationHistory(
-                        nextRecovery,
-                        priorDiagnostic
-                    ));
-                    throw new SelectedServerRecoveryError('unselected_runtime_restore', error);
                 }
             },
         };
@@ -473,57 +456,67 @@ export class ServerSelectionCoordinator {
 
     private async _restorePreviousScope(
         snapshot: PlexDiscoverySelectedServerSnapshot,
-        evidence: SelectedServerPersistenceEvidence
+        identity: OperationContextUpstream
     ): Promise<SelectedServerQuarantineRecoveryPresentation> {
         let phase: SelectedServerQuarantinePhase = 'discovery_restore';
-        let publishUnselectedRuntimePresentation = false;
+        const startupLineage = this._deps.beginSelectedServerLineage();
+        const assertCurrent = (): void => {
+            startupLineage.assertCurrent();
+            identity.assertCurrent();
+            startupLineage.assertCurrent();
+        };
         try {
-            const rollbackScope = classifySelectedServerRollbackScope(snapshot);
-            const receipt = this._deps.restoreDiscoverySelectionSnapshot(snapshot);
-            const receiptOperation = this._createOperation(receipt, evidence, undefined, false);
+            assertCurrent();
+            const scope = classifyPlexDiscoverySelectionSnapshot(snapshot);
+            const receipt = this._deps.restoreDiscoverySelectionSnapshot(snapshot, assertCurrent);
+            const operation = this._createOperation(receipt, [startupLineage, identity]);
             try {
-                receiptOperation.assertCurrent();
-                phase = 'persistence_restore';
-                const persistenceProof = this._deps.restorePersistenceEvidence(evidence);
-                assertSelectedServerRollbackScopeCoherent(rollbackScope, persistenceProof);
-                receiptOperation.assertCurrent();
-                const operation = new RetainedOperationContext([
-                    receiptOperation,
-                    { assertCurrent: (): void => this._deps.assertPersistenceEvidenceCurrent(evidence) },
-                ]);
-                try {
+                operation.assertCurrent();
+                if (scope.kind === 'selected') {
+                    phase = 'selected_runtime_restore';
+                    await this._deps.suspendAndDrainForScopeTransition();
                     operation.assertCurrent();
-                    if (rollbackScope.kind === 'selected') {
-                        phase = 'selected_runtime_restore';
-                        const startupLineage = this._deps.beginSelectedServerLineage();
-                        try {
-                            await restoreSelectedServerRuntime({
-                                operation,
-                                startupLineage,
-                                suspendAndDrain: this._deps.suspendAndDrainForScopeTransition,
-                                runInitialization: this._deps.runSelectedServerInitialization,
-                            });
-                        } finally {
-                            this._deps.releaseSelectedServerLineage(startupLineage);
-                        }
-                    } else {
-                        phase = 'unselected_runtime_restore';
-                        await this._deps.restoreUnselectedRuntime(operation);
-                        publishUnselectedRuntimePresentation = true;
+                    const validation = await this._deps.validateServerSelection(operation.signal);
+                    if (validation?.kind === 'account_fallback_valid') {
+                        // The old scoped ID was restored before validation moved to
+                        // the account. Its receipt can no longer authorize playback.
+                        startupLineage.assertCurrent();
+                        validation.guard.assertCurrent();
+                        this._deps.resumeAfterScopeTransition();
+                        return 'none';
                     }
                     operation.assertCurrent();
-                    this._deps.resumeAfterScopeTransition();
+                    if (validation?.kind !== 'active_valid') throw new SelectionAuthenticationRequired();
+                    const result = await this._deps.runSelectedServerInitialization({
+                        authGuard: validation.guard,
+                        operation,
+                        commitOperation: operation,
+                    });
                     operation.assertCurrent();
-                } finally {
-                    operation.release();
+                    if (result.kind !== 'completed') {
+                        throw result.kind === 'failed' ? result.error : new Error(`Recovery stopped: ${result.reason}`);
+                    }
+                } else {
+                    phase = 'unselected_runtime_restore';
+                    await this._deps.restoreUnselectedRuntime(operation);
                 }
+                operation.assertCurrent();
+                this._deps.resumeAfterScopeTransition();
+                operation.assertCurrent();
+                return scope.kind === 'selected' ? 'none' : 'server-select';
             } finally {
-                receiptOperation.release();
+                operation.release();
             }
         } catch (error: unknown) {
+            const handoff = this._deps.getSupersedingStartupHandoff(startupLineage);
+            if (handoff) {
+                await handoff;
+                return 'none';
+            }
             throw new SelectedServerRecoveryError(phase, error);
+        } finally {
+            this._deps.releaseSelectedServerLineage(startupLineage);
         }
-        return publishUnselectedRuntimePresentation ? 'server-select' : 'none';
     }
 
     private _publishRecoveryPresentation(
@@ -534,10 +527,11 @@ export class ServerSelectionCoordinator {
         }
     }
 
-    private _candidatePublicResult(proof: SelectedServerPersistenceProof): SelectedServerPersistenceResult {
-        if (proof.phase !== 'candidate') throw new Error('Candidate persistence proof is required.');
-        return proof.publicResult;
-    }
+
+}
+
+class SelectionAuthenticationRequired extends Error {
+    constructor() { super('Plex authentication is required.'); }
 }
 
 class SelectedServerRecoveryError extends Error {

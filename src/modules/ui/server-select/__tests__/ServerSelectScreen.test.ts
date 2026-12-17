@@ -52,7 +52,6 @@ const makeSelectedServerResult = (overrides: Partial<Extract<
     { kind: 'selected' }
 > => ({
     kind: 'selected' as const,
-    persistedSelection: 'updated',
     epgRefresh: {
         kind: 'succeeded',
         result: {

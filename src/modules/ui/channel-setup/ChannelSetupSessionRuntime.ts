@@ -1,6 +1,5 @@
 import type {
     ChannelSetupContext,
-    ChannelSetupPreview,
     ChannelSetupRecord,
 } from '../../../core/channel-setup/types';
 import { isChannelSetupWorkflowUnavailableError } from '../../../core/channel-setup/workflow/ChannelSetupWorkflowPort';
@@ -12,7 +11,6 @@ import { CHANNEL_SETUP_PREVIEW_DEBOUNCE_MS } from './constants';
 import type {
     ChannelSetupBuildHandlers,
     ChannelSetupBuildOutcome,
-    EstimateKey,
     StrategyStepMutableState,
 } from './ChannelSetupSessionContracts';
 import type { ChannelSetupSessionState } from './ChannelSetupSessionState';
@@ -61,7 +59,6 @@ export class ChannelSetupSessionRuntime {
     private _reviewAbortController: AbortController | null = null;
     private _previewTimeoutId: ReturnType<typeof setTimeout> | null = null;
     private _previewRequestTimeoutId: ReturnType<typeof setTimeout> | null = null;
-    private _previewDeltaTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
     constructor(
         private readonly _deps: {
@@ -315,6 +312,15 @@ export class ChannelSetupSessionRuntime {
         }
 
         state.pendingPreviewKey = key;
+        this._previewAbortController?.abort();
+        this._previewAbortController = null;
+        if (this._previewRequestTimeoutId !== null) {
+            clearTimeout(this._previewRequestTimeoutId);
+            this._previewRequestTimeoutId = null;
+        }
+        state.isPreviewLoading = true;
+        state.previewStatus = 'loading';
+        state.previewError = null;
         if (this._previewTimeoutId !== null) {
             clearTimeout(this._previewTimeoutId);
         }
@@ -564,7 +570,6 @@ export class ChannelSetupSessionRuntime {
         if (!serverId) {
             state.previewError = 'No server selected.';
             state.preview = null;
-            this._clearPreviewDeltas();
             state.isPreviewLoading = false;
             state.pendingPreviewKey = null;
             onStateChange();
@@ -573,13 +578,6 @@ export class ChannelSetupSessionRuntime {
 
         const config = state.buildConfig(serverId);
         const key = state.buildPreviewKey(config);
-        if (state.hasSettledPreviewForKey(key)) {
-            return;
-        }
-        if (state.pendingPreviewKey === key) {
-            state.pendingPreviewKey = null;
-        }
-
         this._previewAbortController?.abort();
         const previewAbortController = new AbortController();
         this._previewAbortController = previewAbortController;
@@ -599,7 +597,7 @@ export class ChannelSetupSessionRuntime {
             state.preview = null;
             state.previewError = 'Estimating channels is taking too long. Try again in a moment or reduce the selected libraries.';
             state.previewStatus = 'slow';
-            this._clearPreviewDeltas();
+            state.pendingPreviewKey = null;
             previewAbortController.abort();
             if (state.step === 2) {
                 onStateChange();
@@ -622,18 +620,11 @@ export class ChannelSetupSessionRuntime {
                 state.previewError = preview.message ?? 'Unable to estimate channels.';
                 state.previewStatus = preview.status;
                 state.lastPreviewKey = key;
-                this._clearPreviewDeltas();
                 return;
             }
-            const prevEstimates = state.preview?.estimates ?? null;
             state.preview = preview;
             state.lastPreviewKey = key;
             state.previewStatus = 'ready';
-            if (prevEstimates) {
-                this._setPreviewDeltas(prevEstimates, preview.estimates, onStateChange);
-            } else {
-                this._clearPreviewDeltas();
-            }
         } catch (error) {
             if (token !== state.sessionToken) return;
             if (this._previewAbortController !== previewAbortController) return;
@@ -648,7 +639,6 @@ export class ChannelSetupSessionRuntime {
             state.lastPreviewKey = key;
             state.preview = null;
             state.previewStatus = 'error';
-            this._clearPreviewDeltas();
         } finally {
             if (token === state.sessionToken && this._previewAbortController === previewAbortController) {
                 if (this._previewRequestTimeoutId !== null) {
@@ -656,6 +646,7 @@ export class ChannelSetupSessionRuntime {
                     this._previewRequestTimeoutId = null;
                 }
                 state.isPreviewLoading = false;
+                state.pendingPreviewKey = null;
                 if (state.step === 2) {
                     onStateChange();
                 }
@@ -683,7 +674,6 @@ export class ChannelSetupSessionRuntime {
             clearTimeout(this._previewRequestTimeoutId);
             this._previewRequestTimeoutId = null;
         }
-        this._clearPreviewDeltas();
         state.resetForNewSession();
         this._deps.workflowPort.cancelPreparedReview();
     }
@@ -706,53 +696,6 @@ export class ChannelSetupSessionRuntime {
         state.isPreviewLoading = false;
         state.previewStatus = 'idle';
         if (!preserveReview) state.isReviewLoading = false;
-        this._clearPreviewDeltas();
     }
 
-    private _clearPreviewDeltas(): void {
-        const state = this._deps.state;
-        if (this._previewDeltaTimeoutId !== null) {
-            clearTimeout(this._previewDeltaTimeoutId);
-            this._previewDeltaTimeoutId = null;
-        }
-        state.clearPreviewDeltas();
-    }
-
-    private _setPreviewDeltas(
-        prev: ChannelSetupPreview['estimates'],
-        next: ChannelSetupPreview['estimates'],
-        onStateChange: () => void
-    ): void {
-        const state = this._deps.state;
-        const keys = Object.keys(next) as EstimateKey[];
-        const deltas: Partial<Record<EstimateKey, number>> = {};
-        for (const key of keys) {
-            const a = prev[key];
-            const b = next[key];
-            if (typeof a === 'number' && typeof b === 'number') {
-                const delta = b - a;
-                if (delta !== 0) {
-                    deltas[key] = delta;
-                }
-            }
-        }
-
-        state.previewDeltas = deltas;
-        state.previewDeltaExpiresAtMs = Date.now() + 3000;
-        if (this._previewDeltaTimeoutId !== null) {
-            clearTimeout(this._previewDeltaTimeoutId);
-            this._previewDeltaTimeoutId = null;
-        }
-
-        if (Object.keys(deltas).length > 0) {
-            const token = state.sessionToken;
-            this._previewDeltaTimeoutId = setTimeout(() => {
-                if (token !== state.sessionToken) return;
-                this._clearPreviewDeltas();
-                if (state.step === 2) {
-                    onStateChange();
-                }
-            }, 3000);
-        }
-    }
 }

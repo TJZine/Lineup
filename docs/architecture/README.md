@@ -14,11 +14,6 @@ This folder contains current ownership references and historical cleanup evidenc
 | File-size evidence | [`file-shape-guardrails.md`](./file-shape-guardrails.md) | Advisory diagnostics; workflow owns review policy |
 | Explicit checklist-linked work | [`ARCHITECTURE_CLEANUP_CHECKLIST.md`](../../ARCHITECTURE_CLEANUP_CHECKLIST.md) | Current admission/status; no cleanup package is active |
 
-The `*package-map.json` files are historical membership/provenance snapshots,
-including the file named `active-cleanup-package-map.json`. They do not authorize
-work, require package plans/reviews, or describe a current queue. Read them only
-when a current question needs that history.
-
 ## Notes
 
 - If this folder disagrees with [`CURRENT_STATE.md`](./CURRENT_STATE.md), update the stale doc.

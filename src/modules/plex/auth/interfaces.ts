@@ -1,29 +1,5 @@
 import { IDisposable } from '../../../utils/interfaces';
 
-/**
- * Public JWK used for JWT-based Plex auth (Ed25519).
- * Only required for the JWT flow.
- */
-export interface PlexPublicJwk {
-    kty: 'OKP';
-    crv: 'Ed25519';
-    x: string;
-    alg: 'EdDSA';
-    use?: 'sig';
-    kid?: string;
-}
-
-/**
- * Device key metadata for JWT-based auth.
- */
-export interface PlexDeviceKey {
-    kid: string;
-    publicJwk: PlexPublicJwk;
-    /** Base64url-encoded Ed25519 private key (store securely when possible) */
-    privateKey: string;
-    createdAt: Date;
-}
-
 export interface PlexAuthConfig {
     /** Unique app instance ID resolved/persisted at config assembly (constructor does not re-resolve) */
     clientIdentifier: string;
@@ -79,14 +55,10 @@ export interface PlexAuthToken {
 export interface PlexAuthDataV2 {
     /** Token used for plex.tv Home endpoints (account/admin) */
     accountToken: PlexAuthToken;
-    /** Token used for PMS/library/stream requests (active profile) */
+    /** Active plex.tv profile credential for cloud requests and resource discovery */
     activeToken: PlexAuthToken;
-    /** Last-selected server per profile */
-    selectedServerByUserId: Record<string, { serverId: string | null; serverUri: string | null }>;
     /** Convenience: active user id */
     activeUserId: string;
-    /** Device key metadata for JWT flow (optional) */
-    deviceKey?: PlexDeviceKey | null;
 }
 
 export type PlexAuthData = PlexAuthDataV2;

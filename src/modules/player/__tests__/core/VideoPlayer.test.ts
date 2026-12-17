@@ -9,11 +9,15 @@ import { expectConsoleError, expectConsoleWarn, flushPromises } from '../../../.
 import { VideoPlayer } from '../../core/VideoPlayer';
 import { SubtitleManager } from '../../subtitles/SubtitleManager';
 import { AudioTrackManager } from '../../tracks/AudioTrackManager';
-import type { VideoPlayerConfig, StreamDescriptor } from '../../core/types';
+import type { AudioTrack, VideoPlayerConfig, StreamDescriptor } from '../../core/types';
 import type { PlatformPlaybackService, PlatformSubtitleService } from '../../../../platform';
 import { APP_SHELL_CONTAINER_IDS } from '../../../ui/common/appShellContainerIds';
 import { DeveloperSettingsStore } from '../../../settings/DeveloperSettingsStore';
 import { installMockTextTracks } from '../subtitles/text-track-test-helpers';
+import type { PlaybackOptionsItem } from '../../../ui/playback-options/types';
+import { PlaybackOptionsCoordinator } from '../../../ui/playback-options/PlaybackOptionsCoordinator';
+import { SubtitleTrackRecoveryController } from '../../../../core/orchestrator/controllers/SubtitleTrackRecoveryController';
+import type { PlaybackRecoveryManager } from '../../recovery/PlaybackRecoveryManager';
 
 // ============================================
 // Test Helpers
@@ -721,6 +725,157 @@ describe('VideoPlayer', () => {
             player.destroy();
         });
 
+        describe('audio selection through Playback Options', () => {
+            const primary: AudioTrack = {
+                id: 'a', title: 'English', languageCode: 'en', language: 'English',
+                codec: 'aac', channels: 2, index: 0, default: true,
+            };
+            const alternate: AudioTrack = {
+                ...primary, id: 'b', title: 'French', languageCode: 'fr', language: 'French',
+                index: 1, default: false,
+            };
+            let player: VideoPlayer;
+            let video: HTMLVideoElement;
+            let coordinator: PlaybackOptionsCoordinator;
+            let notifyToast: jest.Mock;
+            let trackChange: jest.Mock;
+
+            beforeEach(async () => {
+                player = new VideoPlayer();
+                await player.initialize(createMockConfig());
+                video = container.querySelector('video')!;
+                notifyToast = jest.fn();
+                trackChange = jest.fn();
+                player.on('trackChange', trackChange);
+                coordinator = new PlaybackOptionsCoordinator({
+                    getVideoPlayer: (): VideoPlayer => player,
+                    getMediaDescriptor: (): StreamDescriptor | null => player.getCurrentDescriptor(),
+                    notifyToast,
+                });
+            });
+
+            afterEach(() => {
+                coordinator.dispose();
+                player.destroy();
+            });
+
+            const audioOption = (id: string): PlaybackOptionsItem =>
+                coordinator.getViewModel().audio.options.find((row) => row.id === `playback-audio-${id}`)!;
+
+            it.each([
+                ['absent', undefined],
+                ['empty', []],
+                ['unmatched', [{ id: 'native-primary', enabled: true }]],
+            ] as const)('keeps A checked and reports failure for HLS with an %s native list', async (_kind, nativeTracks) => {
+                Object.defineProperty(video, 'audioTracks', { value: nativeTracks });
+                await player.loadStream(createMockDescriptor({ audioTracks: [primary, alternate] }));
+
+                audioOption('b').onSelect();
+                expect(audioOption('b').state).toBe('Applying…');
+                await flushPromises();
+
+                expect(player.getState().activeAudioId).toBe('a');
+                expect(audioOption('a').selected).toBe(true);
+                expect(audioOption('b')).toMatchObject({ selected: false, state: 'Failed' });
+                if (nativeTracks?.length) expect(nativeTracks[0].enabled).toBe(true);
+                expect(trackChange).not.toHaveBeenCalled();
+                expect(notifyToast).toHaveBeenCalledWith({
+                    message: 'Failed to apply audio track change', type: 'warning',
+                });
+            });
+
+            it('publishes success after a native HLS audio switch', async () => {
+                const nativeTracks = [{ id: 'a', enabled: true }, { id: 'b', enabled: false }];
+                Object.defineProperty(video, 'audioTracks', { value: nativeTracks });
+                await player.loadStream(createMockDescriptor({ audioTracks: [primary, alternate] }));
+
+                audioOption('b').onSelect();
+                await flushPromises();
+
+                expect(nativeTracks.map((track) => track.enabled)).toEqual([false, true]);
+                expect(player.getState().activeAudioId).toBe('b');
+                expect(audioOption('b')).toMatchObject({ selected: true });
+                expect(audioOption('b').state).toBeUndefined();
+                expect(trackChange).toHaveBeenCalledWith({ type: 'audio', trackId: 'b' });
+                expect(notifyToast).not.toHaveBeenCalled();
+            });
+
+            it('still requests existing direct audio recovery without native tracks', async () => {
+                const reload = jest.fn().mockResolvedValue({ outcome: 'reloaded' });
+                const recovery = new SubtitleTrackRecoveryController({
+                    getVideoPlayer: (): VideoPlayer => player,
+                    getPlaybackRecovery: (): PlaybackRecoveryManager => ({
+                        attemptAudioTrackReloadForCurrentProgram: reload,
+                    } as unknown as PlaybackRecoveryManager),
+                    readSubtitleMode: (): 'full' => 'full',
+                    setSubtitleTrack: (trackId): Promise<void> => player.setSubtitleTrack(trackId),
+                    nowPlayingWarn: jest.fn(),
+                    getCurrentStreamDecision: (): null => null,
+                    getCurrentStreamDescriptor: (): StreamDescriptor | null => player.getCurrentDescriptor(),
+                    appendIssueDiagnostic: jest.fn(),
+                });
+                player.on('trackChange', (event) => recovery.handleTrackChange(event));
+                await player.loadStream(createMockDescriptor({ protocol: 'direct', audioTracks: [primary, alternate] }));
+
+                audioOption('b').onSelect();
+                await flushPromises();
+
+                expect(reload).toHaveBeenCalledWith('b', 'audio_track_change');
+                expect(notifyToast).not.toHaveBeenCalled();
+            });
+
+            it('restores the published native choice when a newer request supersedes a pending result', async () => {
+                const nativeTracks = [{ id: 'a', enabled: true }, { id: 'b', enabled: false }];
+                Object.defineProperty(video, 'audioTracks', { value: nativeTracks });
+                await player.loadStream(createMockDescriptor({ audioTracks: [primary, alternate] }));
+
+                const pendingSwitch = expect(player.setAudioTrack('b')).rejects.toMatchObject({ name: 'AbortError' });
+                await Promise.resolve();
+                expect(nativeTracks.map((track) => track.enabled)).toEqual([false, true]);
+                expect(player.getState().activeAudioId).toBe('a');
+
+                await expect(player.setAudioTrack('unknown')).rejects.toMatchObject({ code: AppErrorCode.TRACK_NOT_FOUND });
+                await pendingSwitch;
+                expect(nativeTracks.map((track) => track.enabled)).toEqual([true, false]);
+                expect(player.getState().activeAudioId).toBe('a');
+                expect(trackChange).not.toHaveBeenCalled();
+            });
+
+            it('cancels a pending native switch when the descriptor is replaced', async () => {
+                let canEnable = false;
+                let requested = false;
+                const nativeTracks = [
+                    { id: 'a', enabled: true },
+                    {
+                        id: 'b',
+                        get enabled(): boolean { return canEnable && requested; },
+                        set enabled(enabled: boolean) { requested = enabled; },
+                    },
+                ];
+                Object.defineProperty(video, 'audioTracks', { value: nativeTracks });
+                await player.loadStream(createMockDescriptor({ audioTracks: [primary, alternate] }));
+
+                audioOption('b').onSelect();
+                expect(requested).toBe(true);
+                expect(audioOption('b').state).toBe('Applying…');
+                const replacement = createMockDescriptor({
+                    url: 'https://example.com/replacement.m3u8',
+                    audioTracks: [primary, alternate],
+                });
+                await player.loadStream(replacement);
+                canEnable = true;
+                await jest.advanceTimersByTimeAsync(6000);
+
+                expect(player.getCurrentDescriptor()).toBe(replacement);
+                expect(player.getState().activeAudioId).toBe('a');
+                expect(audioOption('a').selected).toBe(true);
+                expect(audioOption('b').state).toBeUndefined();
+                expect(trackChange).not.toHaveBeenCalled();
+                expect(notifyToast).not.toHaveBeenCalled();
+                expect(jest.getTimerCount()).toBe(1); // Player keep-alive only
+            });
+        });
+
         it.each([
             AppErrorCode.CODEC_UNSUPPORTED,
             AppErrorCode.TRACK_SWITCH_TIMEOUT,
@@ -740,7 +895,7 @@ describe('VideoPlayer', () => {
                 code,
                 message: expect.stringContaining(String(code)),
             });
-            expect(switchTrackSpy).toHaveBeenCalledWith('track-1');
+            expect(switchTrackSpy).toHaveBeenCalledWith('track-1', undefined, expect.any(AbortSignal));
 
             player.destroy();
         });
@@ -1072,82 +1227,6 @@ describe('VideoPlayer', () => {
             );
         });
 
-        it('should retry on NETWORK_TIMEOUT with exponential backoff', () => {
-            // Simulate network error
-            Object.defineProperty(videoElement, 'error', {
-                get: () => ({ code: 2, message: 'Network error' }),
-                configurable: true,
-            });
-
-            // First error - should schedule retry
-            videoElement.dispatchEvent(new Event('error'));
-
-            // Error handler should NOT have been called yet (recoverable)
-            const errorHandler = jest.fn();
-            player.on('error', errorHandler);
-
-            // Advance by first retry delay (1000ms)
-            jest.advanceTimersByTime(1000);
-
-            // Trigger another error
-            videoElement.dispatchEvent(new Event('error'));
-
-            // Advance by second retry delay (2000ms)
-            jest.advanceTimersByTime(2000);
-
-            // Trigger another error
-            videoElement.dispatchEvent(new Event('error'));
-
-            // Advance by third retry delay (4000ms)
-            jest.advanceTimersByTime(4000);
-
-            // Fourth error - should now be unrecoverable
-            videoElement.dispatchEvent(new Event('error'));
-
-            expect(errorHandler).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    code: AppErrorCode.NETWORK_TIMEOUT,
-                    recoverable: false,
-                    retryCount: 3,
-                })
-            );
-        });
-
-        it('clears active retry metadata and synthetic error listeners on unloadStream', () => {
-            const errorHandler = jest.fn();
-            player.on('error', errorHandler);
-
-            let currentTime = 42;
-            const currentTimeSetter = jest.fn((value: number) => {
-                currentTime = value;
-            });
-            Object.defineProperty(videoElement, 'currentTime', {
-                get: () => currentTime,
-                set: currentTimeSetter,
-                configurable: true,
-            });
-            Object.defineProperty(videoElement, 'error', {
-                get: () => ({ code: 2, message: 'Network error' }),
-                configurable: true,
-            });
-            const dispatchEventSpy = jest.spyOn(videoElement, 'dispatchEvent');
-
-            videoElement.dispatchEvent(new Event('error'));
-            jest.advanceTimersByTime(1000);
-            currentTimeSetter.mockClear();
-
-            player.unloadStream();
-            videoElement.dispatchEvent(new Event('loadedmetadata'));
-            jest.advanceTimersByTime(10_000);
-
-            const dispatchedErrorEvents = dispatchEventSpy.mock.calls.filter(
-                ([event]) => event instanceof Event && event.type === 'error'
-            );
-            expect(dispatchedErrorEvents).toHaveLength(1);
-            expect(currentTimeSetter).not.toHaveBeenCalled();
-            expect(videoElement.play).not.toHaveBeenCalled();
-            expect(errorHandler).not.toHaveBeenCalled();
-        });
     });
 
     // ========================================

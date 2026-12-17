@@ -1,5 +1,5 @@
 import type { EPGCoordinatorDeps } from '../../../modules/ui/epg/coordinator/EPGCoordinator';
-import type { OrchestratorEpgCoordinatorBuilderInput } from '../assembly/OrchestratorCoordinatorContracts';
+import type { OrchestratorCoordinatorAssemblyInput } from '../assembly/OrchestratorCoordinatorContracts';
 
 let capturedDeps: EPGCoordinatorDeps | null = null;
 
@@ -50,7 +50,7 @@ describe('EpgChannelSetupCoordinatorAssembly', () => {
                 onOverlayVisibilityChange: jest.fn(),
             },
             nowPlaying: { handler: jest.fn().mockReturnValue(jest.fn()) },
-        } as unknown as OrchestratorEpgCoordinatorBuilderInput;
+        } as unknown as OrchestratorCoordinatorAssemblyInput;
 
         expect(buildEpgCoordinator(input)).toEqual({ kind: 'epg-coordinator' });
         expect(capturedDeps).not.toBeNull();

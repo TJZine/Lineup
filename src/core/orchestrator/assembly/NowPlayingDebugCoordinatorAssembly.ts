@@ -2,40 +2,24 @@ import type { INavigationManager } from '../../../modules/navigation';
 import type { IPlexStreamResolver, StreamDecision } from '../../../modules/plex/stream';
 import type { ScheduledProgram } from '../../../modules/scheduler/scheduler';
 import { NowPlayingDebugManager, type PlayerOsdDebugPort } from '../../../modules/debug/NowPlayingDebugManager';
-import type {
-    OrchestratorCoordinatorAssemblyInput,
-    OrchestratorNowPlayingDebugManagerBuilderInput,
-} from './OrchestratorCoordinatorContracts';
-
-export function buildNowPlayingDebugManagerInput(
-    input: OrchestratorCoordinatorAssemblyInput
-): OrchestratorNowPlayingDebugManagerBuilderInput {
-    return {
-        modules: {
-            navigation: input.modules.navigation,
-            plexStreamResolver: input.modules.plexStreamResolver,
-            scheduler: input.modules.scheduler,
-        },
-        stores: {
-            debugOverridesStore: input.stores.debugOverridesStore,
-        },
-        playback: {
-            state: input.playback.state,
-        },
-    };
-}
+import type { OrchestratorCoordinatorAssemblyInput } from './OrchestratorCoordinatorContracts';
 
 export function buildNowPlayingDebugManager(
-    input: OrchestratorNowPlayingDebugManagerBuilderInput,
+    input: OrchestratorCoordinatorAssemblyInput,
     getPlayerOsd: () => PlayerOsdDebugPort | null
 ): NowPlayingDebugManager {
+    const {
+        modules: { navigation, plexStreamResolver, scheduler },
+        playback: { state: playbackState },
+        stores: { debugOverridesStore },
+    } = input;
     return new NowPlayingDebugManager({
-        getNavigation: (): INavigationManager | null => input.modules.navigation,
-        getStreamResolver: (): IPlexStreamResolver | null => input.modules.plexStreamResolver,
+        getNavigation: (): INavigationManager | null => navigation,
+        getStreamResolver: (): IPlexStreamResolver | null => plexStreamResolver,
         getPlayerOsd,
         getCurrentProgram: (): ScheduledProgram | null =>
-            input.modules.scheduler.getCurrentProgram() ?? input.playback.state.getCurrentProgramForPlayback(),
-        getCurrentStreamDecision: (): StreamDecision | null => input.playback.state.getCurrentStreamDecision(),
-        debugOverridesStore: input.stores.debugOverridesStore,
+            scheduler.getCurrentProgram() ?? playbackState.getCurrentProgramForPlayback(),
+        getCurrentStreamDecision: (): StreamDecision | null => playbackState.getCurrentStreamDecision(),
+        debugOverridesStore,
     });
 }

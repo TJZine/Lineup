@@ -439,7 +439,7 @@ describe('ChannelManager durable authored boundary', () => {
             playbackMode: 'sequential',
         })]);
         const initialContent = await manager.resolveChannelContent('clearable');
-        expect(initialContent.orderedItems.map((item) => item.ratingKey)).toEqual(['alpha', 'beta']);
+        expect(initialContent.items.map((item) => item.ratingKey)).toEqual(['alpha', 'beta']);
 
         const set = await manager.tryUpdateChannel('clearable', {
             sortOrder: 'title_desc',
@@ -455,7 +455,7 @@ describe('ChannelManager durable authored boundary', () => {
             totalDurationMs: 120_000,
         });
         const restrictedContent = await manager.resolveChannelContent('clearable');
-        expect(restrictedContent.orderedItems.map((item) => item.ratingKey)).toEqual(['beta']);
+        expect(restrictedContent.items.map((item) => item.ratingKey)).toEqual(['beta']);
 
         const undefinedUpdates: unknown = {
             sortOrder: undefined,
@@ -530,7 +530,7 @@ describe('ChannelManager durable authored boundary', () => {
             totalDurationMs: 150_000,
         });
         const clearedContent = await manager.resolveChannelContent('clearable');
-        expect(clearedContent.orderedItems.map((item) => item.ratingKey)).toEqual(['alpha', 'beta']);
+        expect(clearedContent.items.map((item) => item.ratingKey)).toEqual(['alpha', 'beta']);
         expect(clearedContent.fromCache).toBe(true);
 
         const reloadedManager = new ChannelManager({ plexLibrary: library, logger });

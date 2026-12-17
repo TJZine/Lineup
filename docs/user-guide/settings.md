@@ -1,88 +1,97 @@
 # Settings
 
-Access Settings by pressing the **Yellow** button (F3 on keyboard) on your remote, or through the menu overlay.
+Press **Yellow** (F3) from Player or Guide to open Settings. You can also
+select Settings from the Lineup menu in Guide.
 
-Settings are organized into categories in a two-pane layout: select a category on the left, adjust options on the right. A **Switch Profile** button sits below the category list for switching Plex Home profiles.
+Settings has a category rail on the left and controls on the right.
 
-## Categories
-
-### 🔊 Audio & Subtitles
-
-Controls for audio and subtitle behavior during playback.
+## Appearance
 
 | Setting | Description |
-|---------|-------------|
-| **DTS Passthrough** | Enable if you have an eARC receiver |
-| **Direct Play Audio Fallback** | Allow Direct Play using a compatible fallback audio track |
-| **Subtitle Mode** | Controls subtitle delivery (see below) |
-| **Preferred Subtitle Language** | Override the Plex user preference (Auto uses Plex default) |
-| **Prefer Forced Subtitles** | Auto-select forced (partial) subtitles over full subtitles |
+| --- | --- |
+| **Theme** | Choose the visual style for Lineup. |
+| **Artwork Background** | Choose Artwork Bleed, Theme Default or Artwork for the Guide info background. |
+| **Overlay Transparency** | Adjust the opacity of Player overlays. |
+| **Use Clear Logos** | Show clear logos when available, with text titles as the fallback. |
 
-#### Subtitle Modes
+## Guide
+
+| Setting | Description |
+| --- | --- |
+| **Manage channels** | Search, edit and organize the saved lineup. |
+| **Library Tabs** | Filter the Guide by source library. |
+| **Now Watching Banner** | Show the current channel and program above the Guide. |
+| **Guide Hours** | Show a 2-, 3- or 4-hour window. The Guide's Hours control also cycles through these values. |
+| **Channel Source Labels** | Show each channel's source beside its name. |
+| **Past Items** | Choose how much past programming to show. Auto keeps the current slot for shows and at least 15 minutes for movies. |
+| **Aggressive Guide Preload** | Uses more memory to reduce loading in very large guides. |
+
+## Playback
+
+| Setting | Description |
+| --- | --- |
+| **Keep Playback Running in Settings** | Continue video while Settings is open. This uses more CPU and GPU. |
+| **HDR Fallback** | For eligible Dolby Vision MKV files with an HDR10 base layer, choose Off, Prefer HDR10 (Direct Play), or Force HLS/Transcode. |
+| **Transcode Quality** | Cap Plex transcoding bitrate and resolution. Direct Play is unaffected. |
+| **Compact Controls Timeout** | Set how long compact Player controls remain visible after inactivity. Expanded details stay open. |
+| **Transcode Compat Mode** | Send minimal Plex parameters if transcoding fails. |
+
+## Audio & Subtitles
+
+| Setting | Description |
+| --- | --- |
+| **DTS Passthrough** | Enable when an eARC receiver supports DTS. |
+| **Direct Play Audio Fallback** | Allow a compatible audio track to keep video in Direct Play. |
+| **Subtitle Mode** | Control subtitle delivery as described below. |
+| **Preferred Subtitle Language** | Override the Plex user preference. Auto follows Plex when the saved override is cleared. |
+| **Prefer Forced Subtitles** | Prefer forced (partial) subtitles over full subtitles during auto-selection. |
+
+### Subtitle modes
 
 | Mode | Description |
-|------|-------------|
-| **Off** | Disable subtitles entirely |
-| **Direct only (fastest)** | Only use subtitles that can be delivered without transcoding |
-| **Standard (avoid transcoding)** | Use subtitles but prefer methods that avoid server transcoding |
-| **Full (Burn-in, default)** | Enable all subtitle types including burn-in (may require transcoding) |
+| --- | --- |
+| **Off** | Do not auto-select subtitles. |
+| **Direct only (fastest)** | Use subtitles that can be delivered directly. |
+| **Standard (avoid transcoding)** | Allow text extraction while trying to avoid burn-in transcoding. |
+| **Full (Burn-in, default)** | Allow all subtitle types, including burn-in that may require transcoding. |
 
-### ▶ Playback & HDR
+Preferred Subtitle Language and Prefer Forced Subtitles are available when
+Subtitle Mode is enabled. A track selected in the Player applies to the current
+program or stream.
 
-Controls for video playback, HDR, and Dolby Vision behavior.
-
-| Setting | Description |
-|---------|-------------|
-| **Keep Playback Running in Settings** | Avoid pausing video when opening Settings (uses more CPU/GPU) |
-| **HDR Fallback** | For Dolby Vision MKV files with an HDR10 base layer only: Off / Prefer HDR10 (Direct Play) / Force HLS/Transcode |
-| **Transcode Quality** | Caps Plex transcoding bitrate/resolution (Direct Play is unaffected) |
-| **Transcode Compat Mode** | Advanced: sends a minimal parameter set to Plex (only use if transcoding fails) |
-
-### 🎨 Appearance
-
-Visual customization for the UI and EPG.
+## Accessibility
 
 | Setting | Description |
-|---------|-------------|
-| **Library Tabs** | Filter the guide by source library |
-| **Now Watching Banner** | Show current channel/program above the guide |
-| **Aggressive Guide Preload** | Uses more memory to reduce loading in very large guides (Experimental) |
-| **Guide Density** | Detailed (2h) or Wide (3h) time window |
-| **Guide Layout** | Overlay (full-screen video) or Classic (PIP) |
-| **Past Items** | How much past programming to show (Auto uses Shows: 0m, Movies: 15m) |
-| **Info Box Background** | Artwork Bleed / Artwork / Theme Default |
-| **Theme** | Visual style of the entire application |
-| **Cinematic Now Playing** | Full-screen layout with blurred backdrop and large poster |
-| **Use Clear Logos** | Show clear logos instead of text titles when available |
-| **Now Playing Auto-Hide** | Info overlay hide delay (or Persistent) |
+| --- | --- |
+| **Reduce Motion** | Reduce animations. TV system motion settings still apply. |
+| **Large Focus** | Increase focus outlines throughout the app. |
 
-### 👤 Account
+## Account
 
-| Setting | Description |
-|---------|-------------|
-| **Show Profile Picker on Startup** | When enabled, prompt for a Plex Home profile on launch |
+Use **Switch profile** to choose a Plex Home profile, **Switch server** to
+choose another Plex Media Server, or **Sign out** to sign out on this TV.
+**Show Profile Picker on Startup** prompts for a profile on a cold launch.
 
-### 🛠 Developer
+## Support
 
-Advanced options for debugging and development.
+**Collect Support Report** is off by default. When enabled, it records limited
+event codes, times and outcomes locally on this TV. Reports are not sent
+automatically. Use **View local report** to read the sanitized report,
+**Clear local report** to remove it, or **Offline notices** to read bundled
+license text.
 
-| Setting | Description |
-|---------|-------------|
-| **Debug Logging** | Enable verbose console output (applies immediately) |
-| **Subtitle Debug Logging** | Log subtitle tracks and native textTracks state (tokens redacted) |
-
-> [!NOTE]
-> Developer settings are intended for troubleshooting. Changing these settings may affect playback behavior.
+**Debug Logging** enables verbose console output. **Subtitle Debug Logging**
+logs subtitle track state with tokens redacted.
 
 ## Navigating Settings
 
-- Use **Up/Down** to move between categories on the left rail.
-- Press **Right** or **OK** to enter the settings detail pane.
-- Use **Left** to return to the category rail.
-- For select controls, use **Left/Right** to cycle through options, or press **OK** to open a dropdown.
-- Press **Back** to close Settings and return to playback.
+- Use **Up/Down** to move between categories or controls.
+- Press **Right** on a category to enter its controls.
+- Press **Left** from the controls to return to the category rail.
+- Press **OK** or **Right** on a selection to open its options.
+- Press **Back** to close an open picker or leave Settings.
 
-## See Also
+## See also
 
-- [Subtitles Guide](subtitles.md) — Detailed subtitle mode information
-- [Remote Control Reference](remote-keys.md) — Full button mapping
+- [Subtitles Guide](subtitles.md)
+- [Remote Control Reference](remote-keys.md)

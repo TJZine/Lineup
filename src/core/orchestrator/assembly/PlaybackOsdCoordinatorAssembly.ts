@@ -18,36 +18,17 @@ import type { IPlayerOsdOverlay } from '../../../modules/ui/player-osd';
 import { PlayerOsdCoordinator } from '../../../modules/ui/player-osd';
 import type { ToastInput } from '../../../shared/toast';
 import { ChannelTuningCoordinator } from '../../channel-tuning';
-import type {
-    OrchestratorChannelTransitionCoordinatorBuilderInput,
-    OrchestratorChannelTuningBuilderInput,
-    OrchestratorCoordinatorAssemblyInput,
-    OrchestratorPlaybackOptionsCoordinatorBuilderInput,
-    OrchestratorPlaybackRecoveryBuilderInput,
-    OrchestratorPlayerOsdCoordinatorBuilderInput,
-} from './OrchestratorCoordinatorContracts';
-
-function notifyPlaybackRecoverySubtitleUnavailable(input: OrchestratorPlaybackRecoveryBuilderInput): void {
-    input.nowPlaying.handler()?.({ message: 'Subtitles unavailable for this item', type: 'warning' });
-}
+import type { OrchestratorCoordinatorAssemblyInput } from './OrchestratorCoordinatorContracts';
 
 function notifyPlaybackToast(
-    input: Pick<OrchestratorCoordinatorAssemblyInput, 'nowPlaying'>,
+    nowPlaying: OrchestratorCoordinatorAssemblyInput['nowPlaying'],
     toast: ToastInput
 ): void {
-    const handler = input.nowPlaying.handler();
+    const handler = nowPlaying.handler();
     if (!handler) {
         return;
     }
     handler(toast);
-}
-
-function handleCoordinatorGlobalError(
-    input: Pick<OrchestratorCoordinatorAssemblyInput, 'errors'>,
-    error: AppError,
-    context: string
-): void {
-    input.errors.handleGlobalError(error, context);
 }
 
 function resetChannelTuningPlaybackGuards(playbackRecovery: PlaybackRecoveryManager): void {
@@ -62,272 +43,174 @@ function armChannelTransitionForSwitch(
     channelTransitionCoordinator.armForChannelSwitch(prefix);
 }
 
-export function buildPlaybackRecoveryInput(
-    input: OrchestratorCoordinatorAssemblyInput
-): OrchestratorPlaybackRecoveryBuilderInput {
-    return {
-        modules: {
-            videoPlayer: input.modules.videoPlayer,
-            plexStreamResolver: input.modules.plexStreamResolver,
-            scheduler: input.modules.scheduler,
-            plexAuth: input.modules.plexAuth,
-            plexDiscovery: input.modules.plexDiscovery,
-        },
-        stores: {
-            subtitlePreferencesStore: input.stores.subtitlePreferencesStore,
-        },
-        diagnostics: {
-            appendIssueDiagnostic: input.diagnostics.appendIssueDiagnostic,
-        },
-        playback: {
-            state: input.playback.state,
-            buildPlexResourceUrl: input.playback.buildPlexResourceUrl,
-            getMimeType: input.playback.getMimeType,
-            captureRecoveryAdmission: input.playback.captureRecoveryAdmission,
-            isRecoveryAdmissionCurrent: input.playback.isRecoveryAdmissionCurrent,
-            canPlayForRecovery: input.playback.canPlayForRecovery,
-            acceptCommittedSession: input.playback.acceptCommittedSession,
-        },
-        errors: input.errors,
-        nowPlaying: input.nowPlaying,
-    };
-}
-
-export function buildChannelTuningInput(
-    input: OrchestratorCoordinatorAssemblyInput
-): OrchestratorChannelTuningBuilderInput {
-    return {
-        modules: {
-            channelManager: input.modules.channelManager,
-            scheduler: input.modules.scheduler,
-            videoPlayer: input.modules.videoPlayer,
-            lifecycle: input.modules.lifecycle,
-        },
-        diagnostics: {
-            appendIssueDiagnostic: input.diagnostics.appendIssueDiagnostic,
-        },
-        playback: {
-            state: input.playback.state,
-            stopActiveTranscodeSession: input.playback.stopActiveTranscodeSession,
-            capturePlaybackAdmission: input.playback.capturePlaybackAdmission,
-            isPlaybackAdmissionCurrent: input.playback.isPlaybackAdmissionCurrent,
-            canActivateRetainedSession: input.playback.canActivateRetainedSession,
-        },
-        schedule: {
-            buildDailyScheduleConfig: input.schedule.buildDailyScheduleConfig,
-            getLocalDayKey: input.schedule.getLocalDayKey,
-            setActiveScheduleDayKey: input.schedule.setActiveScheduleDayKey,
-        },
-        errors: input.errors,
-    };
-}
-
-export function buildPlayerOsdCoordinatorInput(
-    input: OrchestratorCoordinatorAssemblyInput
-): OrchestratorPlayerOsdCoordinatorBuilderInput {
-    return {
-        config: input.config,
-        modules: {
-            navigation: input.modules.navigation,
-            scheduler: input.modules.scheduler,
-            channelManager: input.modules.channelManager,
-            videoPlayer: input.modules.videoPlayer,
-            plexLibrary: input.modules.plexLibrary,
-        },
-        overlays: {
-            playerOsd: input.overlays.playerOsd,
-            miniGuide: input.overlays.miniGuide,
-            sleepTimer: input.overlays.sleepTimer,
-        },
-        stores: {
-            nowPlayingDisplayStore: input.stores.nowPlayingDisplayStore,
-        },
-        playback: {
-            state: input.playback.state,
-            buildPlexResourceUrl: input.playback.buildPlexResourceUrl,
-            setPlaybackIntent: input.playback.setPlaybackIntent,
-            getPlaybackInfoSnapshot: input.playback.getPlaybackInfoSnapshot,
-        },
-        schedule: {
-            getActiveUserId: input.schedule.getActiveUserId,
-            getSelectedServerId: input.schedule.getSelectedServerId,
-        },
-        actions: {
-            onOverlayVisibilityChange: input.actions.onOverlayVisibilityChange,
-            toggleEPG: input.actions.toggleEPG,
-            switchToChannel: input.actions.switchToChannel,
-        },
-    };
-}
-
-export function buildChannelTransitionCoordinatorInput(
-    input: OrchestratorCoordinatorAssemblyInput
-): OrchestratorChannelTransitionCoordinatorBuilderInput {
-    return {
-        modules: {
-            navigation: input.modules.navigation,
-            videoPlayer: input.modules.videoPlayer,
-        },
-        overlays: {
-            channelTransitionOverlay: input.overlays.channelTransitionOverlay,
-        },
-        actions: {
-            onChannelTransitionActivityChange: input.actions.onChannelTransitionActivityChange,
-        },
-    };
-}
-
-export function buildPlaybackOptionsCoordinatorInput(
-    input: OrchestratorCoordinatorAssemblyInput
-): OrchestratorPlaybackOptionsCoordinatorBuilderInput {
-    return {
-        modules: {
-            videoPlayer: input.modules.videoPlayer,
-            scheduler: input.modules.scheduler,
-            channelManager: input.modules.channelManager,
-        },
-        stores: {
-            subtitlePreferencesStore: input.stores.subtitlePreferencesStore,
-        },
-        playback: { state: input.playback.state },
-        schedule: {
-            getActiveUserId: input.schedule.getActiveUserId,
-            getSelectedServerId: input.schedule.getSelectedServerId,
-        },
-        nowPlaying: input.nowPlaying,
-    };
-}
-
 export function buildPlayerOsdCoordinator(
-    input: OrchestratorPlayerOsdCoordinatorBuilderInput,
+    input: OrchestratorCoordinatorAssemblyInput,
     getTrackDrawer: (section: PlaybackOptionsSectionId) => PlaybackOptionsSection,
     getDebugText: () => string | null
 ): PlayerOsdCoordinator {
+    const {
+        overlays: { playerOsd, miniGuide, sleepTimer },
+        modules: { scheduler, plexLibrary, channelManager, videoPlayer, navigation },
+        playback: { state: playbackState, getPlaybackInfoSnapshot, setPlaybackIntent, buildPlexResourceUrl },
+        schedule: { getActiveUserId, getSelectedServerId },
+        stores: { nowPlayingDisplayStore },
+        actions: { toggleEPG, switchToChannel, onOverlayVisibilityChange },
+    } = input;
     return new PlayerOsdCoordinator({
-        getOverlay: (): IPlayerOsdOverlay | null => input.overlays.playerOsd,
+        getOverlay: (): IPlayerOsdOverlay | null => playerOsd,
         getCurrentProgram: (): ScheduledProgram | null => {
             try {
-                return input.modules.scheduler.getCurrentProgram() ?? input.playback.state.getCurrentProgramForPlayback();
+                return scheduler.getCurrentProgram() ?? playbackState.getCurrentProgramForPlayback();
             } catch {
-                return input.playback.state.getCurrentProgramForPlayback();
+                return playbackState.getCurrentProgramForPlayback();
             }
         },
-        getNextProgram: (): ScheduledProgram | null => input.modules.scheduler.getNextProgram() ?? null,
+        getNextProgram: (): ScheduledProgram | null => scheduler.getNextProgram() ?? null,
         getScopeIdentity: () => ({
-            userId: input.schedule.getActiveUserId(),
-            serverId: input.schedule.getSelectedServerId(),
+            userId: getActiveUserId(),
+            serverId: getSelectedServerId(),
         }),
-        getCurrentStreamDescriptor: () => input.playback.state.getCurrentStreamDescriptor(),
-        getPlaybackInfoSnapshot: input.playback.getPlaybackInfoSnapshot,
+        getCurrentStreamDescriptor: () => playbackState.getCurrentStreamDescriptor(),
+        getPlaybackInfoSnapshot,
         getDebugText,
         fetchProgramDetails: (ratingKey, signal) =>
-            input.modules.plexLibrary.getItem(ratingKey, { signal }),
+            plexLibrary.getItem(ratingKey, { signal }),
         getCurrentChannel: (): ChannelConfig | null =>
-            input.modules.channelManager.getCurrentChannel() ?? null,
-        getVideoPlayer: (): IVideoPlayer | null => input.modules.videoPlayer,
+            channelManager.getCurrentChannel() ?? null,
+        getVideoPlayer: (): IVideoPlayer | null => videoPlayer,
         getAutoHideMs: (): number =>
-            input.stores.nowPlayingDisplayStore.readCompactControlsTimeoutSecondsAndClean() * 1000,
-        getNavigation: (): import('../../../modules/navigation').INavigationManager | null => input.modules.navigation,
-        isMiniGuideVisible: (): boolean => input.overlays.miniGuide.isVisible(),
-        onGuide: (): void => input.actions.toggleEPG(),
+            nowPlayingDisplayStore.readCompactControlsTimeoutSecondsAndClean() * 1000,
+        getNavigation: (): import('../../../modules/navigation').INavigationManager | null => navigation,
+        isMiniGuideVisible: (): boolean => miniGuide.isVisible(),
+        onGuide: (): void => toggleEPG(),
         onRetry: (): Promise<void> => {
-            const channel = input.modules.channelManager.getCurrentChannel();
+            const channel = channelManager.getCurrentChannel();
             if (!channel) return Promise.reject(new Error('No channel selected for playback retry'));
-            return input.actions.switchToChannel(channel.id);
+            return switchToChannel(channel.id);
         },
         onTransport: (): void => {
-            const status = input.modules.videoPlayer.getState().status;
-            input.playback.setPlaybackIntent(status === 'playing' ? 'paused' : 'playing');
+            const status = videoPlayer.getState().status;
+            setPlaybackIntent(status === 'playing' ? 'paused' : 'playing');
         },
         buildPlexResourceUrl: (pathOrUrl: string): string | null =>
-            input.playback.buildPlexResourceUrl(pathOrUrl),
-        cycleSleepTimerPreset: (): number => input.overlays.sleepTimer.cyclePreset(),
-        getSleepTimerRemainingMs: (): number => input.overlays.sleepTimer.getRemainingMs(),
-        getSleepTimerSelectedMinutes: (): number => input.overlays.sleepTimer.getSelectedPresetMinutes(),
-        setSleepTimerMinutes: (minutes: number): void => input.overlays.sleepTimer.start(minutes),
-        nowPlayingDisplayStore: input.stores.nowPlayingDisplayStore,
+            buildPlexResourceUrl(pathOrUrl),
+        cycleSleepTimerPreset: (): number => sleepTimer.cyclePreset(),
+        getSleepTimerRemainingMs: (): number => sleepTimer.getRemainingMs(),
+        getSleepTimerSelectedMinutes: (): number => sleepTimer.getSelectedPresetMinutes(),
+        setSleepTimerMinutes: (minutes: number): void => sleepTimer.start(minutes),
+        nowPlayingDisplayStore,
         getTrackDrawer,
         onVisibilityChange: (visible: boolean): void => {
-            input.actions.onOverlayVisibilityChange(visible);
+            onOverlayVisibilityChange(visible);
         },
     });
 }
 
 export function buildChannelTransitionCoordinator(
-    input: OrchestratorChannelTransitionCoordinatorBuilderInput
+    input: OrchestratorCoordinatorAssemblyInput
 ): ChannelTransitionCoordinator {
+    const {
+        overlays: { channelTransitionOverlay },
+        modules: { navigation, videoPlayer },
+        actions: { onChannelTransitionActivityChange },
+    } = input;
     return new ChannelTransitionCoordinator({
-        getOverlay: (): IChannelTransitionOverlay | null => input.overlays.channelTransitionOverlay,
-        getNavigation: (): import('../../../modules/navigation').INavigationManager | null => input.modules.navigation,
-        getVideoPlayer: (): IVideoPlayer | null => input.modules.videoPlayer,
+        getOverlay: (): IChannelTransitionOverlay | null => channelTransitionOverlay,
+        getNavigation: (): import('../../../modules/navigation').INavigationManager | null => navigation,
+        getVideoPlayer: (): IVideoPlayer | null => videoPlayer,
         onActivityChange: (active: boolean): void => {
-            input.actions.onChannelTransitionActivityChange(active);
+            onChannelTransitionActivityChange(active);
         },
     });
 }
 
 export function buildPlaybackRecovery(
-    input: OrchestratorPlaybackRecoveryBuilderInput
+    input: OrchestratorCoordinatorAssemblyInput
 ): PlaybackRecoveryManager {
+    const {
+        playback: {
+            captureRecoveryAdmission,
+            isRecoveryAdmissionCurrent,
+            canPlayForRecovery,
+            acceptCommittedSession,
+            state: playbackState,
+            buildPlexResourceUrl,
+            getMimeType,
+        },
+        modules: { videoPlayer, plexStreamResolver, scheduler, plexDiscovery, plexAuth },
+        stores: { subtitlePreferencesStore },
+        nowPlaying,
+        diagnostics: { appendIssueDiagnostic },
+        errors,
+    } = input;
     return new PlaybackRecoveryManager({
-        captureRecoveryAdmission: input.playback.captureRecoveryAdmission,
-        isRecoveryAdmissionCurrent: input.playback.isRecoveryAdmissionCurrent,
-        canPlayForRecovery: input.playback.canPlayForRecovery,
-        acceptCommittedSession: input.playback.acceptCommittedSession,
-        getVideoPlayer: (): IVideoPlayer | null => input.modules.videoPlayer,
-        getStreamResolver: (): IPlexStreamResolver | null => input.modules.plexStreamResolver,
-        getScheduler: (): IChannelScheduler | null => input.modules.scheduler,
+        captureRecoveryAdmission,
+        isRecoveryAdmissionCurrent,
+        canPlayForRecovery,
+        acceptCommittedSession,
+        getVideoPlayer: (): IVideoPlayer | null => videoPlayer,
+        getStreamResolver: (): IPlexStreamResolver | null => plexStreamResolver,
+        getScheduler: (): IChannelScheduler | null => scheduler,
         getCurrentProgramForPlayback: (): ScheduledProgram | null =>
-            input.playback.state.getCurrentProgramForPlayback(),
+            playbackState.getCurrentProgramForPlayback(),
         getCurrentProgramIdentityForPlayback: () =>
-            buildScheduledProgramIdentityFromState(input.modules.scheduler.getState()),
+            buildScheduledProgramIdentityFromState(scheduler.getState()),
         getCurrentStreamDescriptor: (): StreamDescriptor | null =>
-            input.playback.state.getCurrentStreamDescriptor(),
+            playbackState.getCurrentStreamDescriptor(),
         getCurrentStreamDecision: (): StreamDecision | null =>
-            input.playback.state.getCurrentStreamDecision(),
+            playbackState.getCurrentStreamDecision(),
         setCurrentStreamDecision: (decision: StreamDecision | null): void => {
-            input.playback.state.setCurrentStreamDecision(decision);
+            playbackState.setCurrentStreamDecision(decision);
         },
         setCurrentStreamDescriptor: (descriptor: StreamDescriptor | null): void => {
-            input.playback.state.setCurrentStreamDescriptor(descriptor);
+            playbackState.setCurrentStreamDescriptor(descriptor);
         },
         buildPlexResourceUrl: (pathOrUrl: string): string | null =>
-            input.playback.buildPlexResourceUrl(pathOrUrl),
-        getMimeType: (decision: StreamDecision): string => input.playback.getMimeType(decision),
+            buildPlexResourceUrl(pathOrUrl),
+        getMimeType: (decision: StreamDecision): string => getMimeType(decision),
         getAuthHeaders: (): Record<string, string> =>
-            (input.modules.plexDiscovery as IPlexServerDiscovery).getSelectedServerAuthHeaders(),
-        getServerUri: (): string | null => (input.modules.plexDiscovery as IPlexServerDiscovery).getServerUri() ?? null,
+            (plexDiscovery as IPlexServerDiscovery).getSelectedServerAuthHeaders(),
+        getServerUri: (): string | null => (plexDiscovery as IPlexServerDiscovery).getServerUri() ?? null,
         getPreferredSubtitleLanguage: (): string | null =>
-            input.stores.subtitlePreferencesStore.readSubtitleLanguageAndClean(),
+            subtitlePreferencesStore.readSubtitleLanguageAndClean(),
         getPlexPreferredSubtitleLanguage: (): string | null =>
-            input.modules.plexAuth.getCurrentUser()?.preferredSubtitleLanguage ?? null,
-        notifySubtitleUnavailable: (): void => notifyPlaybackRecoverySubtitleUnavailable(input),
-        notifyToast: (toast: ToastInput): void => notifyPlaybackToast(input, toast),
-        subtitlePreferencesStore: input.stores.subtitlePreferencesStore,
-        appendIssueDiagnostic: input.diagnostics.appendIssueDiagnostic,
+            plexAuth.getCurrentUser()?.preferredSubtitleLanguage ?? null,
+        notifySubtitleUnavailable: (): void => {
+            nowPlaying.handler()?.({ message: 'Subtitles unavailable for this item', type: 'warning' });
+        },
+        notifyToast: (toast: ToastInput): void => notifyPlaybackToast(nowPlaying, toast),
+        subtitlePreferencesStore,
+        appendIssueDiagnostic,
         handleGlobalError: (error: AppError, context: string): void =>
-            handleCoordinatorGlobalError(input, error, context),
+            errors.handleGlobalError(error, context),
     });
 }
 
 export function buildPlaybackOptionsCoordinator(
-    input: OrchestratorPlaybackOptionsCoordinatorBuilderInput,
+    input: OrchestratorCoordinatorAssemblyInput,
     playbackRecovery: PlaybackRecoveryManager,
     onSelectionChange?: () => void
 ): PlaybackOptionsCoordinator {
+    const {
+        modules: { videoPlayer, scheduler, channelManager },
+        stores: { subtitlePreferencesStore },
+        nowPlaying,
+        playback: { state: playbackState },
+        schedule: { getActiveUserId, getSelectedServerId },
+    } = input;
     return new PlaybackOptionsCoordinator({
-        getVideoPlayer: (): IVideoPlayer | null => input.modules.videoPlayer,
+        getVideoPlayer: (): IVideoPlayer | null => videoPlayer,
         requestBurnInSubtitle: (trackId: string, reason: string) =>
             playbackRecovery.attemptBurnInSubtitleForCurrentProgram(trackId, reason),
-        notifyToast: (toast: ToastInput): void => notifyPlaybackToast(input, toast),
-        subtitlePreferencesStore: input.stores.subtitlePreferencesStore,
+        notifyToast: (toast: ToastInput): void => notifyPlaybackToast(nowPlaying, toast),
+        subtitlePreferencesStore,
         getMediaIdentity: (): string => {
-            const program = input.modules.scheduler.getCurrentProgram();
-            const stream = input.playback.state.getCurrentStreamDescriptor();
+            const program = scheduler.getCurrentProgram();
+            const stream = playbackState.getCurrentStreamDescriptor();
             return [
-                input.schedule.getActiveUserId() ?? '',
-                input.schedule.getSelectedServerId() ?? '',
-                input.modules.channelManager.getCurrentChannel()?.id ?? '',
+                getActiveUserId() ?? '',
+                getSelectedServerId() ?? '',
+                channelManager.getCurrentChannel()?.id ?? '',
                 program?.item.ratingKey ?? '',
                 program?.scheduledStartTime ?? '',
                 stream?.url ?? '',
@@ -335,50 +218,62 @@ export function buildPlaybackOptionsCoordinator(
             ].join('\u0000');
         },
         getConfirmedBurnedInTrackId: () =>
-            input.playback.state.getCurrentStreamDescriptor()?.subtitleContext?.confirmedBurnedInSubtitleTrackId ?? null,
-        getMediaDescriptor: () => input.playback.state.getCurrentStreamDescriptor(),
+            playbackState.getCurrentStreamDescriptor()?.subtitleContext?.confirmedBurnedInSubtitleTrackId ?? null,
+        getMediaDescriptor: () => playbackState.getCurrentStreamDescriptor(),
         ...(onSelectionChange ? { onSelectionChange } : {}),
     });
 }
 
 export function buildChannelTuningCoordinator(
-    input: OrchestratorChannelTuningBuilderInput,
+    input: OrchestratorCoordinatorAssemblyInput,
     playbackRecovery: PlaybackRecoveryManager,
     channelTransitionCoordinator: ChannelTransitionCoordinator
 ): ChannelTuningCoordinator {
+    const {
+        modules: { channelManager, scheduler, videoPlayer },
+        schedule: { buildDailyScheduleConfig, getLocalDayKey, setActiveScheduleDayKey },
+        playback: {
+            state: playbackState,
+            stopActiveTranscodeSession,
+            capturePlaybackAdmission,
+            isPlaybackAdmissionCurrent,
+            canActivateRetainedSession,
+        },
+        diagnostics: { appendIssueDiagnostic },
+        errors,
+    } = input;
     return new ChannelTuningCoordinator({
-        getChannelManager: (): IChannelManager | null => input.modules.channelManager,
-        getScheduler: (): IChannelScheduler | null => input.modules.scheduler,
-        getVideoPlayer: (): IVideoPlayer | null => input.modules.videoPlayer,
+        getChannelManager: (): IChannelManager | null => channelManager,
+        getScheduler: (): IChannelScheduler | null => scheduler,
+        getVideoPlayer: (): IVideoPlayer | null => videoPlayer,
         buildDailyScheduleConfig: (
             channel: ChannelConfig,
             items: ResolvedChannelContent['items'],
             referenceTimeMs: number
-        ): ScheduleConfig => input.schedule.buildDailyScheduleConfig(channel, items, referenceTimeMs),
-        getLocalDayKey: (timeMs: number): number => input.schedule.getLocalDayKey(timeMs),
+        ): ScheduleConfig => buildDailyScheduleConfig(channel, items, referenceTimeMs),
+        getLocalDayKey: (timeMs: number): number => getLocalDayKey(timeMs),
         setActiveScheduleDayKey: (dayKey: number): void => {
-            input.schedule.setActiveScheduleDayKey(dayKey);
+            setActiveScheduleDayKey(dayKey);
         },
         setPendingNowPlayingChannelId: (channelId: string | null): void => {
-            input.playback.state.setPendingNowPlayingChannelId(channelId);
+            playbackState.setPendingNowPlayingChannelId(channelId);
         },
         getPendingNowPlayingChannelId: (): string | null =>
-            input.playback.state.getPendingNowPlayingChannelId(),
+            playbackState.getPendingNowPlayingChannelId(),
         resetPlaybackGuardsForNewChannel: (): void => {
             resetChannelTuningPlaybackGuards(playbackRecovery);
         },
         stopActiveTranscodeSession: (): void => {
-            input.playback.stopActiveTranscodeSession();
+            stopActiveTranscodeSession();
         },
-        capturePlaybackAdmission: input.playback.capturePlaybackAdmission,
-        isPlaybackAdmissionCurrent: input.playback.isPlaybackAdmissionCurrent,
-        canActivateRetainedSession: input.playback.canActivateRetainedSession,
+        capturePlaybackAdmission,
+        isPlaybackAdmissionCurrent,
+        canActivateRetainedSession,
         armChannelTransitionForSwitch: (prefix: string): void => {
             armChannelTransitionForSwitch(channelTransitionCoordinator, prefix);
         },
-        appendIssueDiagnostic: input.diagnostics.appendIssueDiagnostic,
+        appendIssueDiagnostic,
         handleGlobalError: (error: AppError, context: string): void =>
-            handleCoordinatorGlobalError(input, error, context),
-        saveLifecycleState: (): Promise<void> => input.modules.lifecycle.saveState(),
+            errors.handleGlobalError(error, context),
     });
 }

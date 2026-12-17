@@ -4,7 +4,7 @@ Thanks for contributing. This repo values small, well-verified changes and docum
 
 ## Before You Start
 
-- use the supported Node runtime: `>=22.12.0`
+- use the supported Node runtime: `>=22.13.0`
 - prefer the repo-pinned local version from `.nvmrc`
 - install dependencies from a clean checkout with `npm ci`
 - read [Development Setup](docs/development/setup.md) for environment details

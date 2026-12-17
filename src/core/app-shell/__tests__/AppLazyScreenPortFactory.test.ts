@@ -77,6 +77,7 @@ const createScreenWorkflowPort = (): jest.Mocked<ChannelSetupScreenWorkflowPort>
         },
         warnings: [],
         reachedMaxChannels: false,
+        excludedByLimit: 0,
     })),
     getSetupReview: jest.fn((_config, _options) => Promise.resolve({
         preview: {
@@ -93,6 +94,7 @@ const createScreenWorkflowPort = (): jest.Mocked<ChannelSetupScreenWorkflowPort>
             },
             warnings: [],
             reachedMaxChannels: false,
+            excludedByLimit: 0,
         },
         diff: {
             summary: { created: 0, removed: 0, unchanged: 0 },
@@ -131,7 +133,6 @@ const makeSelectedServerResult = (): Extract<
     { kind: 'selected' }
 > => ({
     kind: 'selected',
-    persistedSelection: 'updated',
     epgRefresh: { kind: 'succeeded', result: READY_EPG_REFRESH },
 });
 

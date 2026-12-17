@@ -77,12 +77,15 @@ This document is directory-oriented and lists file-level owners where the canoni
 
 ### `src/core/server-selection/`
 
-- focused server-selection collaborators shared between app shell and orchestrator
-- `src/core/server-selection/ServerSelectionTypes.ts` owns the full core/orchestrator `OrchestratorServerSelectionResult`, including readiness, persistence, and startup-resume details
-- `src/core/server-selection/ServerSelectionCoordinator.ts` owns the full selected-server workflow previously assembled inline in `AppOrchestrator.selectServer()`, including discovery-result translation, full result shaping, transactional persistence handoff, rollback, and selected-server startup-resume invocation
-- `src/core/server-selection/SelectedServerPersistenceAdapter.ts` owns selected-server credential persistence, active-user snapshot/restore helpers, and `selectedServerByUserId` updates behind a narrow Plex-auth port; metadata-only server-map writes suppress `authChange`
-- `src/core/orchestrator/runtime/OrchestratorServerSelectionRuntime.ts` composes clear-selection cleanup and the selected-server runtime handoff while persistence, discovery snapshots, and startup transaction policy stay in their focused owners
-- `src/core/app-shell/runtime/AppShellRuntimeContracts.ts` owns the narrowed app-shell selected-server result exposed to app-shell/server-select callers, and `src/core/app-shell/deferred-screens/AppLazyScreenPortFactory.ts` adapts that result into the server-select screen port without exposing core resume details
+- [ServerSelectionCoordinator](../../src/core/server-selection/ServerSelectionCoordinator.ts)
+  serializes selection, clear, rollback and quarantine. See the
+  [transaction and recovery rules](CURRENT_STATE.md#srccoreserver-selection).
+- [ServerSelectionStore](../../src/modules/plex/discovery/ServerSelectionStore.ts)
+  verifies the same profile-scoped preference used at restart. Live discovery
+  supplies the current URI.
+- The shared `ServerSelectionResult` in `src/shared/serverSelection.ts` exposes
+  `kind: 'selected'` with `epgRefresh`, or `kind: 'selection_failed'` with
+  `reason`. The app shell projects these fields for the server screen.
 
 ### `src/config/`
 
@@ -122,9 +125,7 @@ This document is directory-oriented and lists file-level owners where the canoni
 ### `src/modules/lifecycle/`
 
 - app lifecycle phases
-- persistence coordination
-- error recovery and cleanup
-- owns the lifecycle-only `lineup_app_state` storage boundary via `src/modules/lifecycle/LifecycleStateStore.ts`
+- serialized visibility and relaunch handling, passive browser connectivity, error recovery and cleanup
 
 ### `src/modules/navigation/`
 
@@ -188,7 +189,7 @@ This document is directory-oriented and lists file-level owners where the canoni
 - Plex token handling
 - Plex Home endpoint fallback and profile-switch request/status policy stay in
   auth-local helpers; credential persistence and events stay with `PlexAuth`.
-- `PlexAuth.storeCredentials(..., { emitAuthChange: false })` is reserved for metadata-only credential writes such as selected-server map persistence; token/profile mutations keep the default `authChange` emission.
+- [Credential and identity rules](../api/plex-integration.md#authentication-iplexauth) cover token handling and legacy envelopes.
 
 ### `src/modules/plex/discovery/`
 

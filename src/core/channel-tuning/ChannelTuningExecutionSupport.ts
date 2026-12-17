@@ -17,14 +17,3 @@ export function captureSyncError(operation: () => void): unknown | null {
         return error;
     }
 }
-
-export async function captureAsyncError(
-    operation: () => Promise<void>
-): Promise<unknown | null> {
-    try {
-        await operation();
-        return null;
-    } catch (error: unknown) {
-        return error;
-    }
-}

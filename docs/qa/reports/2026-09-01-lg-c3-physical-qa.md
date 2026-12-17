@@ -262,13 +262,9 @@ The package fix also disables a second Terser minification pass in `ares-package
 
 Keep these as separate bounded units unless discovery proves they share an owner. Preserve all existing Plex state and use the physical LG C3 for final proof.
 
-For the next deterministic UI remediation bundle, use the active
-[`LG C3 Deterministic UI Remediation Orchestrator Handoff`](../../plans/2026-09-02-lg-c3-ui-remediation-orchestrator-handoff.md).
-That plan includes Guide correctness/ticker, Settings styling, clear-logo
-legibility, and Channel Builder completion semantics. It deliberately excludes
-Packages A, B, and G below because burn-in subtitles, Channel Builder-to-Guide
-black PiP, and Guide schedule loading each require a dedicated interactive
-physical-device investigation.
+The deterministic UI work was completed. See the results below and the
+[current design guidance](../../design/ui-design-language.md). The remaining
+packages describe the investigations proposed at the time.
 
 ### Package A — Burn-in subtitle failure and state leakage
 

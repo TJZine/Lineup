@@ -1,7 +1,9 @@
 import {
     safeLocalStorageGet,
+    safeLocalStorageGetWithResult,
     safeLocalStorageRemove,
     safeLocalStorageSet,
+    writeTrimmedStringOrRemoveWithResult,
 } from '../../../utils/storage';
 import { PLEX_DISCOVERY_CONSTANTS } from './constants';
 import type { ServerHealthRecord, ServerHealthStatus, ServerHealthType } from './types';
@@ -33,46 +35,42 @@ export class ServerSelectionStore {
         })
     ) {}
 
-    readSelectedServerIdAndClean(): string | null {
+    readSelectedServerIdAndClean(): string | null | undefined {
         const { selectedServerKey } = this._keys();
-        const raw = safeLocalStorageGet(selectedServerKey);
+        const read = safeLocalStorageGetWithResult(selectedServerKey);
+        if (!read.ok) return undefined;
+        const raw = read.value;
         if (raw === null) return null;
 
-        const normalized = raw.trim();
-        if (normalized.length === 0) {
-            safeLocalStorageRemove(selectedServerKey);
-            return null;
-        }
-
+        const normalized = raw.trim() || null;
         if (normalized !== raw) {
-            safeLocalStorageSet(selectedServerKey, normalized);
+            this.writeSelectedServerId(normalized);
         }
 
         return normalized;
     }
 
-    readSelectedServerId(): string | null {
+    readSelectedServerId(): string | null | undefined {
         const { selectedServerKey } = this._keys();
-        const raw = safeLocalStorageGet(selectedServerKey);
-        if (raw === null) return null;
-
-        const normalized = raw.trim();
-        return normalized.length > 0 ? normalized : null;
+        const result = safeLocalStorageGetWithResult(selectedServerKey);
+        return result.ok ? result.value?.trim() || null : undefined;
     }
 
-    writeSelectedServerId(serverId: string): void {
+    writeSelectedServerId(serverId: string | null): void {
         const { selectedServerKey } = this._keys();
-        const normalized = serverId.trim();
-        if (normalized.length === 0) {
-            safeLocalStorageRemove(selectedServerKey);
-            return;
+        const expected = serverId?.trim() || null;
+        if (!safeLocalStorageGetWithResult(selectedServerKey).ok) {
+            throw new Error('Saved Plex server preference could not be verified.');
         }
-        safeLocalStorageSet(selectedServerKey, normalized);
+        const mutation = writeTrimmedStringOrRemoveWithResult(selectedServerKey, expected);
+        const readback = safeLocalStorageGetWithResult(selectedServerKey);
+        if (!mutation.ok || !readback.ok || readback.value !== expected) {
+            throw new Error('Saved Plex server preference could not be verified.');
+        }
     }
 
     clearSelectedServerId(): void {
-        const { selectedServerKey } = this._keys();
-        safeLocalStorageRemove(selectedServerKey);
+        this.writeSelectedServerId(null);
     }
 
     readServerHealthMapAndClean(): ServerHealthMap {

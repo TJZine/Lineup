@@ -1,23 +1,32 @@
-import {
-    buildChannelSetupPlan,
-    buildChannelSetupPlanCooperatively,
-    buildChannelSetupPlanDiagnostics,
-} from '../planning/ChannelSetupPlanner';
+import { buildChannelSetupPlanCooperatively } from '../planning/ChannelSetupPlanner';
 import { yieldForChannelSetupPlanning } from '../planning/ChannelSetupPlanningCheckpoint';
 import {
     createChannelIdentityKey,
     diffChannelPlans,
 } from '../planning/ChannelSetupPlanningTypes';
-import {
-    createPeopleIndexFromItems,
-    createPeopleSeriesIndexFromEpisodes,
-} from '../planning/ChannelSetupPeopleSeriesIndex';
 import { CHANNEL_SETUP_NATIVE_FACET_FAMILIES } from '../planning/ChannelSetupFacetFamilies';
 import type { ChannelSetupConfig, SetupStrategyConfig, SetupStrategyKey } from '../types';
 import type { PlexLibrarySection, PlexMediaItem, PlexPlaylist } from '../../../modules/plex/library';
 import type { ChannelConfig } from '../../../modules/scheduler/channel-manager';
-import type { PendingChannel } from '../planning/ChannelSetupPlanningTypes';
+import type { ChannelSetupPlannerDiagnostics, PendingChannel } from '../planning/ChannelSetupPlanningTypes';
 import { DEFAULT_STRATEGY_PRIORITIES, MIXED_SCOPE_STRATEGY_KEYS, SETUP_STRATEGY_KEYS } from '../constants';
+import {
+    createPeopleIndexFromItemsCooperatively,
+} from '../planning/ChannelSetupPeopleSeriesIndex';
+
+const noCheckpoint = async (): Promise<void> => undefined;
+const planForTest = (
+    input: Parameters<typeof buildChannelSetupPlanCooperatively>[0]
+): ReturnType<typeof buildChannelSetupPlanCooperatively> =>
+    buildChannelSetupPlanCooperatively(input, noCheckpoint);
+const diagnosticsForTest = async (
+    input: Parameters<typeof buildChannelSetupPlanCooperatively>[0]
+): Promise<ChannelSetupPlannerDiagnostics> =>
+    (await buildChannelSetupPlanCooperatively(input, noCheckpoint, true)).diagnostics!;
+const peopleIndexForTest = (
+    library: PlexLibrarySection, items: readonly PlexMediaItem[]
+): ReturnType<typeof createPeopleIndexFromItemsCooperatively> =>
+    createPeopleIndexFromItemsCooperatively(library, items, noCheckpoint);
 
 const seedFor = (value: string): number => {
     let hash = 0;
@@ -144,8 +153,8 @@ describe('ChannelSetupPlanner', () => {
 
     it.each(['shuffle', 'sequential', 'block', 'random'] as const)(
         'produces %s series programming with deterministic lineup seeds and explicit anchor',
-        (mode) => {
-            const input = (lineupSeed?: number): Parameters<typeof buildChannelSetupPlan>[0] => ({
+        async (mode) => {
+            const input = (lineupSeed?: number): Parameters<typeof planForTest>[0] => ({
                 config: createConfig({
                     selectedLibraryIds: ['s1'],
                     strategyConfig: createStrategyConfig({ collections: { enabled: true } }),
@@ -163,13 +172,13 @@ describe('ChannelSetupPlanner', () => {
                 actorsByLibraryId: new Map(), studiosByLibraryId: new Map(),
                 peopleSeriesIndexByLibraryId: new Map(), warnings: [], seedFor,
             });
-            const auto = buildChannelSetupPlan(input()).pendingChannels;
-            const explicit = buildChannelSetupPlan(input(73)).pendingChannels;
+            const auto = (await planForTest(input())).pendingChannels;
+            const explicit = (await planForTest(input(73))).pendingChannels;
             expect(auto[0]).toMatchObject({ playbackMode: mode, shuffleSeed: seedFor('collection:co1'),
                 startTimeAnchor: 1_700_000_000_000, scheduleAnchorMode: 'fixed' });
             expect(explicit[0]?.shuffleSeed).toBe(seedFor('73:collection:co1'));
             expect(explicit[0]?.shuffleSeed).not.toBe(auto[0]?.shuffleSeed);
-            expect(buildChannelSetupPlan(input(73)).pendingChannels).toEqual(explicit);
+            expect((await planForTest(input(73))).pendingChannels).toEqual(explicit);
             if (mode === 'block') expect(explicit[0]).toMatchObject({ blockSize: 4, includeSpecials: false });
             else expect(explicit[0]).not.toHaveProperty('includeSpecials');
             if (mode !== 'sequential') {
@@ -179,7 +188,7 @@ describe('ChannelSetupPlanner', () => {
         }
     );
 
-    const cooperativeParityCases: Array<{
+    const candidateCases: Array<{
         name: string;
         strategy: 'genres' | 'directors' | 'studios' | 'actors';
         scope: 'per-library' | 'cross-library';
@@ -199,7 +208,7 @@ describe('ChannelSetupPlanner', () => {
         { name: 'genres with alternate lineups and block variants', strategy: 'genres', scope: 'per-library', combineMode: 'separate', withExpansion: true },
     ];
 
-    it.each(cooperativeParityCases)('keeps sync/cooperative parity for $name', async ({
+    it.each(candidateCases)('selects expected candidates with and without diagnostics for $name', async ({
         strategy,
         scope,
         combineMode,
@@ -221,7 +230,7 @@ describe('ChannelSetupPlanner', () => {
         ]);
         const emptyTags = new Map<string, Array<{ key: string; title: string; count: number }>>();
         const peopleSeriesIndexByLibraryId = new Map([
-            ['library-a', createPeopleSeriesIndexFromEpisodes(libraries[0]!, [
+            ['library-a', await peopleIndexForTest(libraries[0]!, [
                 createEpisode('episode-1', 'series-1', { actors: ['Shared', 'Alpha Only'], directors: ['Shared', 'Alpha Only'] }),
                 createEpisode('episode-2', 'series-2', { actors: ['Shared', 'Alpha Only'], directors: ['Shared', 'Alpha Only'] }),
                 createEpisode('episode-3', 'series-3', { actors: ['Shared', 'Alpha Only'], directors: ['Shared', 'Alpha Only'] }),
@@ -230,7 +239,7 @@ describe('ChannelSetupPlanner', () => {
         const strategyConfig = createStrategyConfig({
             [strategy]: { enabled: true, scope },
         });
-        const input: Parameters<typeof buildChannelSetupPlan>[0] = {
+        const input: Parameters<typeof planForTest>[0] = {
             config: createConfig({
                 selectedLibraryIds: libraries.map((library) => library.id),
                 maxChannels: 100,
@@ -258,13 +267,20 @@ describe('ChannelSetupPlanner', () => {
             seedFor,
         };
 
-        const synchronous = buildChannelSetupPlan(input);
-        const cooperative = await buildChannelSetupPlanCooperatively(
-            input,
-            async (): Promise<void> => undefined
-        );
-
-        expect(cooperative).toEqual(synchronous);
+        const normal = await buildChannelSetupPlanCooperatively(input, noCheckpoint);
+        const diagnostic = await buildChannelSetupPlanCooperatively(input, noCheckpoint, true);
+        const names = normal.pendingChannels
+            .filter((channel) => !channel.lineupReplicaIndex && !channel.isPlaybackModeVariant)
+            .map((channel) => channel.name).sort();
+        const expected = scope === 'cross-library' || combineMode === 'combined'
+            ? ['Alpha Only', 'Beta Only', 'Shared']
+            : strategy === 'actors' || strategy === 'studios'
+                ? ['Alpha Only - Alpha Shows', 'Beta Only - Beta Movies', 'Shared - Alpha Shows', 'Shared - Beta Movies']
+                : ['Alpha Shows - Alpha Only', 'Alpha Shows - Shared', 'Beta Movies - Beta Only', 'Beta Movies - Shared'];
+        expect(names).toEqual(expected);
+        expect(diagnostic.pendingChannels).toEqual(normal.pendingChannels);
+        expect(diagnostic.diagnostics?.afterMaxChannels).toEqual(normal.estimates);
+        expect(normal.warnings).toEqual(['fixture warning']);
     });
 
     it('cooperatively yields while preserving exact output for a large deterministic plan', async () => {
@@ -292,7 +308,6 @@ describe('ChannelSetupPlanner', () => {
             warnings: ['preserved warning'],
             seedFor,
         };
-        const expected = buildChannelSetupPlan(input);
         let checkpointCount = 0;
         let settled = false;
 
@@ -311,7 +326,27 @@ describe('ChannelSetupPlanner', () => {
         const actual = await pending;
 
         expect(checkpointCount).toBeGreaterThan(20);
-        expect(actual).toEqual(expected);
+        expect(actual.estimates).toMatchObject({ total: 3000, actors: 3000 });
+        expect(actual.pendingChannels[0]?.name).toBe('Actor 0000 - Movies');
+        expect(actual.pendingChannels[2999]?.name).toBe('Actor 2999 - Movies');
+        expect(actual.warnings).toEqual(['preserved warning']);
+    });
+
+    it('honors cancellation while collecting diagnostic facet counts', async () => {
+        const abort = new Error('diagnostic canceled');
+        const checkpoint = jest.fn(async () => { throw abort; });
+        const input = {
+            config: createConfig({ selectedLibraryIds: ['movies'] }),
+            libraries: [{ id: 'movies', title: 'Movies', type: 'movie', contentCount: 1000 }] as PlexLibrarySection[],
+            playlists: [], collectionsByLibraryId: new Map(),
+            genresByLibraryId: new Map([['movies', Array.from({ length: 300 }, (_, index) => ({
+                key: String(index), title: `Genre ${index}`, count: 10,
+            }))]]),
+            directorsByLibraryId: new Map(), yearsByLibraryId: new Map(),
+            actorsByLibraryId: new Map(), studiosByLibraryId: new Map(), warnings: [], seedFor,
+        };
+        await expect(buildChannelSetupPlanCooperatively(input, checkpoint, true)).rejects.toBe(abort);
+        expect(checkpoint).toHaveBeenCalledTimes(1);
     });
 
     it('keeps abort authoritative inside one large actor-family workload', async () => {
@@ -389,7 +424,7 @@ describe('ChannelSetupPlanner', () => {
         expect(checkpointCount).toBe(11);
     });
 
-    it('defaults alternateLineupCopies to 1 when addAlternateLineups is true but copies is non-finite', () => {
+    it('defaults alternateLineupCopies to 1 when addAlternateLineups is true but copies is non-finite', async () => {
         const playlists: PlexPlaylist[] = [
             {
                 ratingKey: 'pl1',
@@ -401,7 +436,7 @@ describe('ChannelSetupPlanner', () => {
             },
         ];
 
-        const plan = buildChannelSetupPlan({
+        const plan = await planForTest({
             config: createConfig({
                 strategyConfig: createStrategyConfig({ playlists: { enabled: true } }),
                 channelExpansion: {
@@ -428,7 +463,7 @@ describe('ChannelSetupPlanner', () => {
         expect(plan.pendingChannels.map((c) => c.lineupReplicaIndex)).toEqual([0, 1]);
     });
 
-    it('diffChannelPlans matches base/copy/sequential variants without identity collisions', () => {
+    it('diffChannelPlans matches base/copy/sequential variants without identity collisions', async () => {
         const playlists: PlexPlaylist[] = [
             {
                 ratingKey: 'pl1',
@@ -440,7 +475,7 @@ describe('ChannelSetupPlanner', () => {
             },
         ];
 
-        const plan = buildChannelSetupPlan({
+        const plan = await planForTest({
             config: createConfig({
                 strategyConfig: createStrategyConfig({ playlists: { enabled: true } }),
                 channelExpansion: {
@@ -473,8 +508,8 @@ describe('ChannelSetupPlanner', () => {
         expect(diff.matchedPairs).toHaveLength(plan.pendingChannels.length);
     });
 
-    it.each(['sequential', 'block'] as const)('does not create %s variants for alternate shuffle replicas', (variantType) => {
-        const plan = buildChannelSetupPlan({
+    it.each(['sequential', 'block'] as const)('does not create %s variants for alternate shuffle replicas', async (variantType) => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['show-1'],
                 strategyConfig: createStrategyConfig({ genres: { enabled: true } }),
@@ -582,8 +617,8 @@ describe('ChannelSetupPlanner', () => {
         expect(createChannelIdentityKey(first)).toBe(createChannelIdentityKey(second));
     });
 
-    it('emits per-library genre channels using libraryFilter instead of contentFilters', () => {
-        const plan = buildChannelSetupPlan({
+    it('emits per-library genre channels using libraryFilter instead of contentFilters', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1'],
                 strategyConfig: createStrategyConfig({ genres: { enabled: true } }),
@@ -614,8 +649,8 @@ describe('ChannelSetupPlanner', () => {
         expect(action?.contentFilters).toBeUndefined();
     });
 
-    it('orders per-library facet channels deterministically when selected libraries share the same title', () => {
-        const plan = buildChannelSetupPlan({
+    it('orders per-library facet channels deterministically when selected libraries share the same title', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['lib-b', 'lib-a'],
                 strategyConfig: createStrategyConfig({ genres: { enabled: true } }),
@@ -646,8 +681,8 @@ describe('ChannelSetupPlanner', () => {
         ]);
     });
 
-    it('does not drop native facet channels when Plex tag directories omit counts', () => {
-        const plan = buildChannelSetupPlan({
+    it('does not drop native facet channels when Plex tag directories omit counts', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1'],
                 strategyConfig: createStrategyConfig({
@@ -672,8 +707,8 @@ describe('ChannelSetupPlanner', () => {
         expect(plan.pendingChannels.map((channel) => channel.name)).toContain('Studio A - Shows');
     });
 
-    it('marks a legacy per-library genre channel as replaced when libraryFilter becomes source-of-truth', () => {
-        const plan = buildChannelSetupPlan({
+    it('marks a legacy per-library genre channel as replaced when libraryFilter becomes source-of-truth', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1'],
                 strategyConfig: createStrategyConfig({ genres: { enabled: true } }),
@@ -716,8 +751,8 @@ describe('ChannelSetupPlanner', () => {
         expect(diff.unchanged).toHaveLength(0);
     });
 
-    it('generates block variants for series-derived channels with unique identity keys', () => {
-        const plan = buildChannelSetupPlan({
+    it('generates block variants for series-derived channels with unique identity keys', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1'],
                 strategyConfig: createStrategyConfig({ collections: { enabled: true } }),
@@ -764,8 +799,8 @@ describe('ChannelSetupPlanner', () => {
         );
     });
 
-    it('does not duplicate a block variant when base series ordering already matches it', () => {
-        const plan = buildChannelSetupPlan({
+    it('does not duplicate a block variant when base series ordering already matches it', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1'],
                 strategyConfig: createStrategyConfig({ collections: { enabled: true } }),
@@ -800,12 +835,12 @@ describe('ChannelSetupPlanner', () => {
         expect(plan.pendingChannels[0]?.blockSize).toBe(3);
     });
 
-    it.each(['actors', 'directors'] as const)('treats mixed TV-only %s channels as series-derived for base ordering but excludes them from variants', (strategy) => {
+    it.each(['actors', 'directors'] as const)('treats mixed TV-only %s channels as series-derived for base ordering but excludes them from variants', async (strategy) => {
         const libraries = [
             { id: 's1', title: 'Shows A', type: 'show', contentCount: 10 },
             { id: 's2', title: 'Shows B', type: 'show', contentCount: 10 },
         ] as PlexLibrarySection[];
-        const plan = buildChannelSetupPlan({
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1', 's2'],
                 strategyConfig: createStrategyConfig({ [strategy]: { enabled: true, scope: 'cross-library' } }),
@@ -835,12 +870,12 @@ describe('ChannelSetupPlanner', () => {
             ]) : new Map(),
             studiosByLibraryId: new Map(),
             peopleSeriesIndexByLibraryId: new Map([
-                ['s1', createPeopleSeriesIndexFromEpisodes(libraries[0]!, [
+                ['s1', await peopleIndexForTest(libraries[0]!, [
                     createEpisode('s1-1', 'show-a', { [strategy]: ['Jane Doe'] }),
                     createEpisode('s1-2', 'show-b', { [strategy]: ['Jane Doe'] }),
                     createEpisode('s1-3', 'show-c', { [strategy]: ['Jane Doe'] }),
                 ])],
-                ['s2', createPeopleSeriesIndexFromEpisodes(libraries[1]!, [
+                ['s2', await peopleIndexForTest(libraries[1]!, [
                     createEpisode('s2-1', 'show-d', { [strategy]: ['Jane Doe'] }),
                     createEpisode('s2-2', 'show-e', { [strategy]: ['Jane Doe'] }),
                     createEpisode('s2-3', 'show-f', { [strategy]: ['Jane Doe'] }),
@@ -858,8 +893,8 @@ describe('ChannelSetupPlanner', () => {
         expect(plan.pendingChannels.some((channel) => channel.isPlaybackModeVariant)).toBe(false);
     });
 
-    it('preserves known cross-library subtotals for ordering when another source omits counts', () => {
-        const plan = buildChannelSetupPlan({
+    it('preserves known cross-library subtotals for ordering when another source omits counts', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1', 's2'],
                 minItemsPerChannel: 5,
@@ -898,8 +933,8 @@ describe('ChannelSetupPlanner', () => {
         expect(plan.pendingChannels.map((channel) => channel.name)).toEqual(['Action', 'Drama']);
     });
 
-    it('preserves known cross-library subtotals for actors when another source omits counts', () => {
-        const plan = buildChannelSetupPlan({
+    it('preserves known cross-library subtotals for actors when another source omits counts', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1', 's2'],
                 minItemsPerChannel: 5,
@@ -938,8 +973,8 @@ describe('ChannelSetupPlanner', () => {
         expect(plan.pendingChannels.map((channel) => channel.name)).toEqual(['Alex Star', 'Blake Star']);
     });
 
-    it('sanitizes non-finite/invalid baseBlockSize for base series ordering', () => {
-        const plan = buildChannelSetupPlan({
+    it('sanitizes non-finite/invalid baseBlockSize for base series ordering', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1'],
                 strategyConfig: createStrategyConfig({ collections: { enabled: true } }),
@@ -969,8 +1004,8 @@ describe('ChannelSetupPlanner', () => {
         expect(base?.blockSize).toBe(3);
     });
 
-    it('sanitizes non-finite/invalid variantBlockSize for block variants', () => {
-        const plan = buildChannelSetupPlan({
+    it('sanitizes non-finite/invalid variantBlockSize for block variants', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1'],
                 strategyConfig: createStrategyConfig({ collections: { enabled: true } }),
@@ -1002,8 +1037,8 @@ describe('ChannelSetupPlanner', () => {
         expect(variant?.blockSize).toBe(3);
     });
 
-    it('falls back when series ordering/variant types are runtime-invalid', () => {
-        const plan = buildChannelSetupPlan({
+    it('falls back when series ordering/variant types are runtime-invalid', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1'],
                 strategyConfig: createStrategyConfig({ collections: { enabled: true } }),
@@ -1038,8 +1073,8 @@ describe('ChannelSetupPlanner', () => {
         expect(base?.playbackMode).toBe('shuffle');
     });
 
-    it('derives decades from summed year directories', () => {
-        const plan = buildChannelSetupPlan({
+    it('derives decades from summed year directories', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1'],
                 strategyConfig: createStrategyConfig({ decades: { enabled: true } }),
@@ -1068,8 +1103,8 @@ describe('ChannelSetupPlanner', () => {
         expect(plan.pendingChannels.map((channel) => channel.name)).not.toContain('Shows - 1990s');
     });
 
-    it('does not drop decade channels when Plex year tags omit counts', () => {
-        const plan = buildChannelSetupPlan({
+    it('does not drop decade channels when Plex year tags omit counts', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['s1'],
                 strategyConfig: createStrategyConfig({ decades: { enabled: true } }),
@@ -1096,8 +1131,8 @@ describe('ChannelSetupPlanner', () => {
         expect(plan.pendingChannels.map((channel) => channel.name)).toContain('Shows - 1980s');
     });
 
-    it('counts min-item-rejected native facet candidates in plan.skipped', () => {
-        const plan = buildChannelSetupPlan({
+    it('counts min-item-rejected native facet candidates in plan.skipped', async () => {
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['m1'],
                 minItemsPerChannel: 5,
@@ -1152,8 +1187,8 @@ describe('ChannelSetupPlanner', () => {
         ]));
     });
 
-    it('counts rejected decade candidates once while preserving diagnostics totals', () => {
-        const diagnostics = buildChannelSetupPlanDiagnostics({
+    it('counts rejected decade candidates once while preserving diagnostics totals', async () => {
+        const diagnostics = await diagnosticsForTest({
             config: createConfig({
                 selectedLibraryIds: ['m1'],
                 minItemsPerChannel: 5,
@@ -1182,13 +1217,13 @@ describe('ChannelSetupPlanner', () => {
         expect(diagnostics.candidatesAfterMinItems.decades).toBe(1);
     });
 
-    it('reports fetched-tag and candidate counts for native facet families', () => {
+    it('reports fetched-tag and candidate counts for native facet families', async () => {
         const movieLibrary = { id: 'm1', title: 'Movies', type: 'movie', contentCount: 25 } as PlexLibrarySection;
-        const peopleIndex = createPeopleIndexFromItems(movieLibrary, Array.from(
+        const peopleIndex = await peopleIndexForTest(movieLibrary, Array.from(
             { length: 5 },
             (_, index) => createMovie(`casey-${index}`, { actors: ['Casey Star'] })
         ));
-        const diagnostics = buildChannelSetupPlanDiagnostics({
+        const diagnostics = await diagnosticsForTest({
             config: createConfig({
                 selectedLibraryIds: ['m1'],
                 minItemsPerChannel: 5,
@@ -1318,8 +1353,8 @@ describe('ChannelSetupPlanner', () => {
         expect(diagnostics.lostToMaxChannels.total).toBe(0);
     });
 
-    it('reports aggregated decade count availability diagnostics', () => {
-        const diagnostics = buildChannelSetupPlanDiagnostics({
+    it('reports aggregated decade count availability diagnostics', async () => {
+        const diagnostics = await diagnosticsForTest({
             config: createConfig({
                 selectedLibraryIds: ['m1'],
                 minItemsPerChannel: 5,
@@ -1362,7 +1397,7 @@ describe('ChannelSetupPlanner', () => {
         ]);
     });
 
-    it('reports alternate-lineup cap losses separately from base strategy bucket sizes', () => {
+    it('reports alternate-lineup cap losses separately from base strategy bucket sizes', async () => {
         const libraries = [{ id: 'm1', title: 'Movies', type: 'movie', contentCount: 25 }] as PlexLibrarySection[];
         const baseInput = {
             config: createConfig({
@@ -1402,8 +1437,8 @@ describe('ChannelSetupPlanner', () => {
             seedFor,
         };
 
-        const withoutAlternate = buildChannelSetupPlanDiagnostics(baseInput);
-        const withAlternate = buildChannelSetupPlanDiagnostics({
+        const withoutAlternate = await diagnosticsForTest(baseInput);
+        const withAlternate = await diagnosticsForTest({
             ...baseInput,
             config: {
                 ...baseInput.config,
@@ -1463,9 +1498,9 @@ describe('ChannelSetupPlanner', () => {
         }));
     });
 
-    it('reports TV people breadth diagnostics with episode and distinct-series count basis', () => {
+    it('reports TV people breadth diagnostics with episode and distinct-series count basis', async () => {
         const tvLibrary = { id: 'tv-1', title: 'TV', type: 'show', contentCount: 25 } as PlexLibrarySection;
-        const peopleIndex = createPeopleSeriesIndexFromEpisodes(tvLibrary, [
+        const peopleIndex = await peopleIndexForTest(tvLibrary, [
             createEpisode('qualified-1', 'show-a', { actors: ['Qualified Actor'], directors: ['Qualified Director'] }),
             createEpisode('qualified-2', 'show-b', { actors: ['Qualified Actor'], directors: ['Qualified Director'] }),
             createEpisode('qualified-3', 'show-c', { actors: ['Qualified Actor'], directors: ['Qualified Director'] }),
@@ -1476,7 +1511,7 @@ describe('ChannelSetupPlanner', () => {
             createEpisode('rejected-4', 'show-a', { actors: ['One Series Actor'], directors: ['One Series Director'] }),
         ]);
 
-        const diagnostics = buildChannelSetupPlanDiagnostics({
+        const diagnostics = await diagnosticsForTest({
             config: createConfig({
                 selectedLibraryIds: ['tv-1'],
                 minItemsPerChannel: 4,
@@ -1532,7 +1567,40 @@ describe('ChannelSetupPlanner', () => {
         ]));
     });
 
-    it('balances max-channel allocation across enabled strategies instead of letting one large strategy starve the rest', () => {
+    it.each([
+        [50, 50, 10],
+        [60, 60, 0],
+        [70, 60, 0],
+    ])('counts eligible channels excluded by a limit of %i', async (maxChannels, generated, excluded) => {
+        const input = {
+            config: createConfig({
+                selectedLibraryIds: ['m1'],
+                maxChannels,
+                minItemsPerChannel: 2,
+                strategyConfig: createStrategyConfig({ genres: { enabled: true } }),
+            }),
+            libraries: [{ id: 'm1', title: 'Movies', type: 'movie', contentCount: 100 }] as PlexLibrarySection[],
+            playlists: [],
+            collectionsByLibraryId: new Map(),
+            genresByLibraryId: new Map([['m1', [
+                ...Array.from({ length: 60 }, (_, index) => ({ key: `genre-${index}`, title: `Genre ${index}`, count: 2 })),
+                { key: 'small', title: 'Too small', count: 1 },
+            ]]]),
+            directorsByLibraryId: new Map(),
+            yearsByLibraryId: new Map(),
+            actorsByLibraryId: new Map(),
+            studiosByLibraryId: new Map(),
+            warnings: [],
+            seedFor,
+        };
+        const result = await buildChannelSetupPlanCooperatively(input, noCheckpoint);
+        expect(result.estimates.total).toBe(generated);
+        expect(result.pendingChannels).toHaveLength(generated);
+        expect(result.excludedByLimit).toBe(excluded);
+        expect(result.reachedMaxChannels).toBe(excluded > 0);
+    });
+
+    it('balances max-channel allocation across enabled strategies instead of letting one large strategy starve the rest', async () => {
         const libraries = [{ id: 'm1', title: 'Movies', type: 'movie', contentCount: 100 }] as PlexLibrarySection[];
         const actors = Array.from({ length: 12 }, (_, index) => ({
             key: `actor-${index + 1}`,
@@ -1540,7 +1608,7 @@ describe('ChannelSetupPlanner', () => {
             count: 20,
         }));
 
-        const plan = buildChannelSetupPlan({
+        const plan = await planForTest({
             config: createConfig({
                 selectedLibraryIds: ['m1'],
                 maxChannels: 6,

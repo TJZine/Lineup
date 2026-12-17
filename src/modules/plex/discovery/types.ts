@@ -41,7 +41,8 @@ export interface PlexServerResource extends PlexServer {
 export interface PlexDiscoverySelectedServerSnapshot {
     server: PlexServer | null;
     connection: PlexConnection | null;
-    storedServerId: string | null;
+    /** Undefined means storage was unavailable when the snapshot was captured. */
+    storedServerId: string | null | undefined;
 }
 
 export type ServerHealthStatus =

@@ -46,6 +46,7 @@ const createWorkflowPort = (
         },
         warnings: [],
         reachedMaxChannels: false,
+        excludedByLimit: 0,
     }),
     getSetupReview: jest.fn().mockResolvedValue({
         preview: {
@@ -62,6 +63,7 @@ const createWorkflowPort = (
             },
             warnings: [],
             reachedMaxChannels: false,
+            excludedByLimit: 0,
         },
         diff: {
             summary: { created: 0, removed: 0, unchanged: 0 },

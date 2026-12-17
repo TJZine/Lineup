@@ -86,7 +86,6 @@ const makeInput = (
             } as unknown as PriorityOneAssemblyInput['modules']['scheduler'],
             videoPlayer: videoPlayer as unknown as PriorityOneAssemblyInput['modules']['videoPlayer'],
             lifecycle: {
-                saveState: jest.fn().mockResolvedValue(undefined),
                 onPause: jest.fn(),
                 onResume: jest.fn(),
             } as unknown as PriorityOneAssemblyInput['modules']['lifecycle'],

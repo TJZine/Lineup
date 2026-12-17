@@ -1,12 +1,9 @@
 import type {
     ChannelConfig,
     ContentFilter,
-    PlaybackMode,
     ResolvedContentItem,
     SortOrder,
 } from '../contracts/types';
-import { shuffleWithSeed } from '../../shared/prng';
-import { applyPlaybackOrdering } from '../../shared/playbackOrdering';
 
 export class ContentSelectionPolicy {
     selectChannelItems(channel: ChannelConfig, rawItems: ResolvedContentItem[]): ResolvedContentItem[] {
@@ -88,29 +85,6 @@ export class ContentSelectionPolicy {
         }
 
         return result;
-    }
-
-    applyPlaybackMode(
-        items: ResolvedContentItem[],
-        mode: PlaybackMode,
-        seed: number,
-        blockSize?: number
-    ): ResolvedContentItem[] {
-        switch (mode) {
-            case 'sequential':
-            case 'shuffle':
-            case 'block':
-            case 'random':
-                return applyPlaybackOrdering({
-                    items,
-                    mode: mode === 'random' ? 'shuffle' : mode,
-                    seed,
-                    blockSize,
-                    shuffleItems: shuffleWithSeed,
-                });
-            default:
-                throw new Error(`Unknown content playback mode: ${String(mode)}`);
-        }
     }
 
     private _matchesFilter(item: ResolvedContentItem, filter: ContentFilter): boolean {

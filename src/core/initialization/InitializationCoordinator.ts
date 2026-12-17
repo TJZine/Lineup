@@ -4,6 +4,7 @@ import type { INavigationManager } from '../../modules/navigation';
 import {
     type IPlexAuth,
     type PlexAuthValidationGuard,
+    type PlexStoredCredentialsValidationResult,
     isPlexAuthOperationSupersededError,
     isPlexAuthRecoverable,
 } from '../../modules/plex/auth';
@@ -64,8 +65,6 @@ export const STARTUP_PHASE = {
     FULL_STARTUP: 1,
     RESUME_AFTER_AUTH_CHANGE: 2,
     RESUME_AFTER_SERVER_SELECTION: 3,
-    RESUME_RUNTIME_MODULES: 4,
-    RESUME_EPG_ONLY: 5,
 } as const;
 export type StartupPhase = typeof STARTUP_PHASE[keyof typeof STARTUP_PHASE];
 /**
@@ -194,7 +193,6 @@ export class InitializationCoordinator {
     ) {
         this._startupHandoff = new InitializationStartupHandoff(this._callbacks.state.transferSelectedServerTuningToStartup);
         this._selectedServerTransaction = new InitializationSelectedServerTransaction({
-            getPlexAuth: (): IPlexAuth | null => this._deps.modules.plexAuth,
             isSelectedServerConnected: (): boolean =>
                 this._deps.modules.plexDiscovery?.isConnected() === true,
             initializePlaybackRuntime: (signal): Promise<void> =>
@@ -225,6 +223,29 @@ export class InitializationCoordinator {
             },
         });
     }
+    async validateServerSelection(
+        signal: AbortSignal,
+        clearIdentityScopedRuntime: () => void
+    ): Promise<PlexStoredCredentialsValidationResult | null> {
+        const auth = this._deps.modules.plexAuth;
+        if (!auth) return null;
+        const result = await auth.validateStoredCredentials({ signal });
+        result.guard.assertCurrent();
+        if (result.kind === 'account_fallback_valid') {
+            // Validation committed a different profile. Retire the prior runtime
+            // before offering profile recovery, without selecting for either user.
+            this._callbacks.state.setReady(false);
+            result.guard.assertCurrent();
+            this._callbacks.serverStorage.configureDiscoveryStorage();
+            result.guard.assertCurrent();
+            clearIdentityScopedRuntime();
+            result.guard.assertCurrent();
+            this._registerProfileResume();
+            this._deps.modules.navigation?.goTo('profile-select');
+        }
+        return result;
+    }
+
     async runSelectedServerTransaction(request: SelectedServerInitializationRequest): Promise<SelectedServerInitializationResult> {
         this._cancelEpgWarmup();
         const generation = this._restoreProjection.generation + 1;
@@ -307,7 +328,7 @@ export class InitializationCoordinator {
             while (true) {
                 projectionGeneration = this._restoreProjection.generation;
                 throwIfStartupAborted(activeCallerSignal);
-                        const shouldEagerlyInitEpgForPass = phaseToRun > STARTUP_PHASE.FULL_STARTUP;
+                const shouldEagerlyInitEpgForPass = phaseToRun > STARTUP_PHASE.FULL_STARTUP;
                 if (phaseToRun <= STARTUP_PHASE.FULL_STARTUP) {
                     await initializeCoreInfrastructure({
                         config: this._config,
@@ -334,43 +355,38 @@ export class InitializationCoordinator {
                     continue;
                 }
                 passValidity = createStartupPassValidity(activeCallerSignal, authResult.guard);
-                let activeSignal = passValidity.signal;
                 passValidity.assertCurrent();
                 this._callbacks.state.setReady(false);
 
                 try {
-                    if (phaseToRun <= STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION) {
-                        this._publishRestore({ phase: 'server' }, projectionGeneration);
-                        const serverConnection = await this._connectPlexServer(activeSignal);
-                        passValidity!.assertCurrent();
-                        if (serverConnection.kind === 'stop') {
-                            this._publishRestore({ phase: 'complete', outcome: 'server-unavailable',
-                                reason: serverConnection.reason, actions: ['retry', 'switch-server'] }, projectionGeneration);
-                            const queuedWork = this._startupQueue.consumeQueuedWork();
-                            passValidity.dispose();
-                            passValidity = null;
-                            if (queuedWork === null) break;
-                            phaseToRun = queuedWork.phase;
-                            activeCallerSignal = queuedWork.signal;
-                            retainedGuard = authResult.guard;
-                            continue;
-                        }
-                        const plexDiscovery = this._deps.modules.plexDiscovery;
-                        if (!plexDiscovery) throw new Error('Plex discovery unavailable after connection.');
+                    this._publishRestore({ phase: 'server' }, projectionGeneration);
+                    const serverConnection = await this._connectPlexServer(passValidity.signal);
+                    passValidity.assertCurrent();
+                    if (serverConnection.kind === 'stop') {
+                        this._publishRestore({ phase: 'complete', outcome: 'server-unavailable',
+                            reason: serverConnection.reason, actions: ['retry', 'switch-server'] }, projectionGeneration);
+                        const queuedWork = this._startupQueue.consumeQueuedWork();
                         passValidity.dispose();
-                        passValidity = createStartupPassValidity(activeCallerSignal, authResult.guard, {
-                            signal: plexDiscovery.getSelectionReceiptSignal(serverConnection.receipt),
-                            assertCurrent: (): void =>
-                                plexDiscovery.assertSelectionReceiptCurrent(serverConnection.receipt),
-                        });
-                        activeSignal = passValidity.signal;
+                        passValidity = null;
+                        if (queuedWork === null) break;
+                        phaseToRun = queuedWork.phase;
+                        activeCallerSignal = queuedWork.signal;
+                        retainedGuard = authResult.guard;
+                        continue;
                     }
+                    const plexDiscovery = this._deps.modules.plexDiscovery;
+                    if (!plexDiscovery) throw new Error('Plex discovery unavailable after connection.');
+                    passValidity.dispose();
+                    passValidity = createStartupPassValidity(activeCallerSignal, authResult.guard, {
+                        signal: plexDiscovery.getSelectionReceiptSignal(serverConnection.receipt),
+                        assertCurrent: (): void =>
+                            plexDiscovery.assertSelectionReceiptCurrent(serverConnection.receipt),
+                    });
+                    const activeSignal = passValidity.signal;
 
-                    if (phaseToRun <= STARTUP_PHASE.RESUME_RUNTIME_MODULES) {
-                        this._publishRestore({ phase: 'read-lineup' }, projectionGeneration);
-                        await this._initializePlaybackRuntime(activeSignal, projectionGeneration);
-                        passValidity!.assertCurrent();
-                    }
+                    this._publishRestore({ phase: 'read-lineup' }, projectionGeneration);
+                    await this._initializePlaybackRuntime(activeSignal, projectionGeneration);
+                    passValidity.assertCurrent();
 
                     if (shouldEagerlyInitEpgForPass) {
                         await this._initializeEpg({
@@ -887,9 +903,9 @@ export class InitializationCoordinator {
 
         this.clearServerResume();
         const disposable = this._deps.modules.plexDiscovery.on('connectionChange', (uri) => {
-            if (!uri) {
-                return;
-            }
+            // A transactional Connect publishes the connection before its receipt.
+            // It owns initialization and rollback until that selection settles.
+            if (!uri || this._startupHandoff.hasCurrentSelection()) return;
             this.clearServerResume();
             this._resumeStartupFrom(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
         });

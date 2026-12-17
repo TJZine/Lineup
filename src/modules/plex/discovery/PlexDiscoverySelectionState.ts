@@ -37,17 +37,23 @@ export class PlexDiscoverySelectionState {
         server: PlexServerResource,
         connection: PlexConnection,
         capture: PlexDiscoverySelectionCapture,
-        signal: AbortSignal | null
+        signal: AbortSignal | null,
+        assertCallerCurrent?: () => void
     ): PlexDiscoverySelectionReceipt {
         this._assertCurrent(signal, capture);
+        assertCallerCurrent?.();
         const context = this._context.transitionForSelectionCommit(capture);
-        const assertCurrent = (): void => this._assertCurrent(signal, context);
+        const assertCurrent = (): void => {
+            this._assertCurrent(signal, context);
+            assertCallerCurrent?.();
+            this._assertCurrent(signal, context);
+        };
+        assertCurrent();
+        this._store.writeSelectedServerId(serverId);
         assertCurrent();
         this._state.selectedServer = server;
         assertCurrent();
         this._state.selectedConnection = connection;
-        assertCurrent();
-        this._store.writeSelectedServerId(serverId);
         assertCurrent();
         this._emitter.emit('serverChange', clonePlexServerView(server));
         assertCurrent();
@@ -78,12 +84,17 @@ export class PlexDiscoverySelectionState {
 
     restoreSnapshot(
         snapshot: PlexDiscoverySelectedServerSnapshot,
-        accessToken: string | null
+        accessToken: string | null,
+        assertCallerCurrent?: () => void
     ): PlexDiscoverySelectionReceipt {
         this._context.assertSnapshotCurrent(snapshot);
-        classifyPlexDiscoverySelectionSnapshot(snapshot);
+        const scope = classifyPlexDiscoverySelectionSnapshot(snapshot);
         const context = this._context.advance();
-        const assertCurrent = (): void => this._context.assertCurrent(context);
+        const assertCurrent = (): void => {
+            this._context.assertCurrent(context);
+            assertCallerCurrent?.();
+            this._context.assertCurrent(context);
+        };
         const previousServerId = this._state.selectedServer?.id ?? null;
         const previousConnectionUri = this._state.selectedConnection?.uri ?? null;
         const nextConnection = clonePlexConnection(snapshot.connection);
@@ -91,15 +102,12 @@ export class PlexDiscoverySelectionState {
             ? cloneSelectedPlexServer({ ...snapshot.server, accessToken: accessToken ?? '' }, nextConnection)
             : null;
         assertCurrent();
+        this._store.writeSelectedServerId(scope.kind === 'unselected' ? null : scope.serverId);
+        assertCurrent();
         this._state.selectedServer = nextServer;
         assertCurrent();
         this._state.selectedConnection = nextConnection;
         assertCurrent();
-        if (snapshot.storedServerId) {
-            this._store.writeSelectedServerId(snapshot.storedServerId);
-        } else {
-            this._store.clearSelectedServerId();
-        }
         const nextServerId = nextServer?.id ?? null;
         const nextConnectionUri = nextConnection?.uri ?? null;
         if (previousServerId !== nextServerId) {
@@ -131,20 +139,26 @@ export class PlexDiscoverySelectionState {
         return this._context.issueReceipt(this._context.capture(), 'selected');
     }
 
-    clear(): void {
+    clear(assertCallerCurrent?: () => void): PlexDiscoverySelectionReceipt {
+        assertCallerCurrent?.();
         const context = this._context.advance();
-        const assertCurrent = (): void => this._context.assertCurrent(context);
+        const assertCurrent = (): void => {
+            this._context.assertCurrent(context);
+            assertCallerCurrent?.();
+            this._context.assertCurrent(context);
+        };
+        assertCurrent();
+        this._store.clearSelectedServerId();
         assertCurrent();
         this._state.selectedServer = null;
         assertCurrent();
         this._state.selectedConnection = null;
         assertCurrent();
-        this._store.clearSelectedServerId();
-        assertCurrent();
         this._emitter.emit('serverChange', null);
         assertCurrent();
         this._emitter.emit('connectionChange', null);
         assertCurrent();
+        return this._context.issueReceipt(context, 'unselected');
     }
 
     getReceiptSignal(receipt: PlexDiscoverySelectionReceipt): AbortSignal {

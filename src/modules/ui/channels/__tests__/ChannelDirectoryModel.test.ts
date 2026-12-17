@@ -33,7 +33,7 @@ function fixture(initial = [channel('a', 10), channel('b', 30), channel('c', 80)
             tryReplaceAllChannels: replace,
             resolveChannelContent: jest.fn(async id => ({
                 channelId: id, channelSnapshot: channels[0] ?? channel(id, 1), resolvedAt: 100,
-                items: [], orderedItems: [], totalDurationMs: 0,
+                items: [], totalDurationMs: 0,
             })),
         },
         navigation: {
@@ -172,7 +172,7 @@ describe('ChannelDirectoryModel', () => {
         resolve.mockReturnValueOnce(pending);
         const first = model.checkHealth('a'); const second = model.checkHealth('b');
         await model.checkHealth('c'); expect(resolve).toHaveBeenCalledTimes(2);
-        model.close(); resolveFirst?.({ channelId: 'a', channelSnapshot: channel('a', 10), resolvedAt: 100, items: [], orderedItems: [], totalDurationMs: 0 });
+        model.close(); resolveFirst?.({ channelId: 'a', channelSnapshot: channel('a', 10), resolvedAt: 100, items: [], totalDurationMs: 0 });
         await Promise.all([first, second]); expect(model.health.get('a')).toBeUndefined();
         resolve.mockRejectedValueOnce(new Error('offline'));
         await model.checkHealth('c'); expect(model.health.get('c')?.kind).toBe('failed');

@@ -27,7 +27,6 @@ import { ChannelTuningOperationContext } from './ChannelTuningOperationContext';
 import { ChannelTuningDiagnostics } from './ChannelTuningDiagnostics';
 import {
     buildChannelTransitionPrefix,
-    captureAsyncError,
     captureSyncError,
 } from './ChannelTuningExecutionSupport';
 export interface ChannelTuningCoordinatorDeps {
@@ -55,7 +54,6 @@ export interface ChannelTuningCoordinatorDeps {
     appendIssueDiagnostic: AppendIssueDiagnostic;
 
     handleGlobalError: (error: AppError, context: string) => void;
-    saveLifecycleState: () => Promise<void>;
 }
 
 interface QueuedSwitchRequest {
@@ -451,8 +449,6 @@ export class ChannelTuningCoordinator {
             operation.assertCurrent();
             this.deps.setPendingNowPlayingChannelId(channelId);
             operation.assertCurrent();
-            options?.beforeProgramStart?.();
-            operation.assertCurrent();
             if (!admissionCurrent()) return CHANNEL_SWITCH_OUTCOME.aborted;
             scheduler.loadChannel(scheduleConfig);
             operation.assertCurrent();
@@ -535,30 +531,6 @@ export class ChannelTuningCoordinator {
             operation.assertCurrent();
             if (!admissionCurrent()) return CHANNEL_SWITCH_OUTCOME.aborted;
 
-            const lifecycleSaveError = await captureAsyncError(() =>
-                this.deps.saveLifecycleState()
-            );
-            operation.assertCurrent();
-            if (!admissionCurrent()) return CHANNEL_SWITCH_OUTCOME.aborted;
-            if (lifecycleSaveError) {
-                this._diagnostics.reportUnknown(
-                    'channelTuning.lifecycleSaveFailed',
-                    lifecycleSaveError,
-                    {
-                        code: AppErrorCode.STORAGE_CORRUPTED,
-                        message: 'Unable to persist lifecycle state after switching channels.',
-                        recoverable: true,
-                        context: {
-                            operation: 'switchToChannel',
-                            channelId,
-                            step: 'saveLifecycleState',
-                        },
-                    },
-                    'switchToChannel',
-                    { channelId }
-                );
-            }
-            operation.assertCurrent();
             return CHANNEL_SWITCH_OUTCOME.switched;
         } catch (error: unknown) {
             if (isAbortLikeError(error, signal)) return CHANNEL_SWITCH_OUTCOME.aborted;

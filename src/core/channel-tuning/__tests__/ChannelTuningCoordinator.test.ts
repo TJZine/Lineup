@@ -21,7 +21,6 @@ const resolvedContent: ResolvedChannelContent = {
     channelId: 'ch1',
     channelSnapshot: mockChannel,
     items: [],
-    orderedItems: [],
     totalDurationMs: 0,
     resolvedAt: 0,
 };
@@ -75,7 +74,6 @@ type CoordinatorHarness = {
         armChannelTransitionForSwitch: jest.Mock<void, [string]>;
         appendIssueDiagnostic: jest.Mock<void, [string, string, unknown]>;
         handleGlobalError: jest.Mock<void, [unknown, string]>;
-        saveLifecycleState: jest.Mock<Promise<void>, []>;
     };
     channelManager: jest.Mocked<IChannelManager>;
     scheduler: jest.Mocked<IChannelScheduler>;
@@ -129,7 +127,6 @@ const createCoordinator = (): CoordinatorHarness => {
         armChannelTransitionForSwitch: jest.fn<void, [string]>(),
         appendIssueDiagnostic: jest.fn<void, [string, string, unknown]>(),
         handleGlobalError: jest.fn<void, [unknown, string]>(),
-        saveLifecycleState: jest.fn<Promise<void>, []>().mockResolvedValue(undefined),
     };
 
     const coordinator = new ChannelTuningCoordinator(deps);
@@ -498,7 +495,6 @@ describe('ChannelTuningCoordinator', () => {
             armChannelTransitionForSwitch: jest.fn(),
             appendIssueDiagnostic: jest.fn(),
             handleGlobalError,
-            saveLifecycleState: jest.fn().mockResolvedValue(undefined),
         });
 
         await expect(coordinator.switchToChannel('ch1', { signal: controller.signal })).resolves.toEqual({ kind: 'aborted' });
@@ -618,21 +614,17 @@ describe('ChannelTuningCoordinator', () => {
         expect(deps.setActiveScheduleDayKey).not.toHaveBeenCalled();
         expect(scheduler.syncToCurrentTime).not.toHaveBeenCalled();
         expect(channelManager.setCurrentChannel).not.toHaveBeenCalled();
-        expect(deps.saveLifecycleState).not.toHaveBeenCalled();
     });
 
-    it('suppresses the final result when lifecycle persistence re-enters suspension', async () => {
+    it('suppresses the final result when channel publication re-enters suspension', async () => {
         const { coordinator, deps, channelManager } = createCoordinator();
-        deps.saveLifecycleState.mockImplementation(async () => {
+        channelManager.setCurrentChannel.mockImplementation(() => {
             void coordinator.suspendAndDrainForScopeTransition();
         });
 
         await expect(coordinator.switchToChannel('ch1')).resolves.toEqual({ kind: 'aborted' });
         expect(channelManager.setCurrentChannel).toHaveBeenCalledWith('ch1');
-        expect(deps.handleGlobalError).not.toHaveBeenCalledWith(
-            expect.objectContaining({ code: AppErrorCode.STORAGE_CORRUPTED }),
-            'switchToChannel'
-        );
+        expect(deps.handleGlobalError).not.toHaveBeenCalled();
     });
 
     it('resolves a queued request whose signal was aborted while pending', async () => {
@@ -743,23 +735,18 @@ describe('ChannelTuningCoordinator', () => {
         expect(scheduler.syncToCurrentTime).toHaveBeenCalledTimes(1);
         expect(syncObservedLoadedScheduleChannelId).toBe('ch1');
         expect(channelManager.setCurrentChannel).toHaveBeenCalledWith('ch1');
-        expect(deps.saveLifecycleState).toHaveBeenCalledTimes(1);
     });
 
-    it('runs the caller presentation callback immediately before scheduler load emits program start', async () => {
-        const { coordinator, scheduler } = createCoordinator();
-        const order: string[] = [];
-        scheduler.loadChannel.mockImplementation(() => {
-            order.push('load');
-        });
-
-        await coordinator.switchToChannel('ch1', {
-            beforeProgramStart: () => {
-                order.push('presentation');
-            },
-        });
-
-        expect(order).toEqual(['presentation', 'load']);
+    it('settles a completed tune without waiting for a lifecycle debounce', async () => {
+        jest.useFakeTimers();
+        try {
+            const { coordinator, channelManager } = createCoordinator();
+            await expect(coordinator.switchToChannel('ch1')).resolves.toEqual({ kind: 'switched' });
+            expect(channelManager.setCurrentChannel).toHaveBeenCalledWith('ch1');
+            expect(jest.getTimerCount()).toBe(0);
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     it('clears pending now-playing channel when sync fails', async () => {
@@ -797,44 +784,6 @@ describe('ChannelTuningCoordinator', () => {
         );
         expect(scheduler.unloadChannel).toHaveBeenCalledTimes(1);
         expect(deps.setPendingNowPlayingChannelId).toHaveBeenCalledWith(null);
-    });
-
-    it('returns switched outcome even when lifecycle save fails', async () => {
-        const { coordinator, deps } = createCoordinator();
-        deps.saveLifecycleState.mockRejectedValueOnce(new Error('save failed'));
-
-        await expect(coordinator.switchToChannel('ch1')).resolves.toEqual({ kind: 'switched' });
-        expect(deps.handleGlobalError).toHaveBeenCalledWith(
-            expect.objectContaining({
-                code: AppErrorCode.STORAGE_CORRUPTED,
-                message: 'save failed',
-                recoverable: true,
-                context: expect.objectContaining({
-                    channelId: 'ch1',
-                    operation: 'switchToChannel',
-                    step: 'saveLifecycleState',
-                    errorSummary: expect.objectContaining({
-                        name: 'Error',
-                        message: 'save failed',
-                    }),
-                }),
-            }),
-            'switchToChannel'
-        );
-        expect(deps.appendIssueDiagnostic).toHaveBeenCalledWith(
-            'QA-003b',
-            'channelTuning.lifecycleSaveFailed',
-            expect.objectContaining({
-                channelId: 'ch1',
-                code: AppErrorCode.STORAGE_CORRUPTED,
-                message: 'save failed',
-                recoverable: true,
-                error: {
-                    name: 'Error',
-                    message: 'save failed',
-                },
-            })
-        );
     });
 
     it('reports CHANNEL_NOT_FOUND when switchToChannelByNumber misses', async () => {

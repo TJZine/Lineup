@@ -179,7 +179,6 @@ export class AppLazyScreenPortFactory {
                     case 'selected':
                         return {
                             kind: 'selected',
-                            persistedSelection: result.persistedSelection,
                             epgRefresh: result.epgRefresh,
                         };
                     default:

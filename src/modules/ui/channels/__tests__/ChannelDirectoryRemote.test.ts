@@ -52,7 +52,7 @@ describe('directory with real remote and focus routing', () => {
                     return { kind: 'committed' as const, value: undefined, revision: 2, pointerWarning: false };
                 }),
                 resolveChannelContent: jest.fn(async id => ({ channelId: id, channelSnapshot: channel(id, 10), resolvedAt: 1,
-                    items: [], orderedItems: [], totalDurationMs: 0 })),
+                    items: [], totalDurationMs: 0 })),
             },
             navigation: nav,
             openStudio: jest.fn(), openGenerate: jest.fn(), goBack: jest.fn(),

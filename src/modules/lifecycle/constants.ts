@@ -1,40 +1,6 @@
 export { TIMING_CONFIG } from '../../config/timing';
 import { STORAGE_QUOTA_EXCEEDED_MESSAGE } from '../../shared/persistenceMessages';
 
-export const STORAGE_CONFIG = {
-    STATE_KEY: 'lineup_app_state',
-    STATE_VERSION: 1,
-    // Removal-only quota cleanup helpers; the lifecycle state store does not own their schemas or migrations.
-    CLEANUP_KEYS: [
-        'lineup_focus_memory',
-        'lineup_image_cache',
-        'lineup_schedule_cache',
-    ],
-} as const;
-
-/**
- * Lifecycle-owned endpoint used for best-effort internet reachability checks.
- */
-export const NETWORK_CHECK_PROBE_URL = 'https://example.com' as const;
-
-/**
- * Memory thresholds for webOS.
- * Total app budget: 300MB peak.
- */
-export const MEMORY_THRESHOLDS = {
-    WARNING_BYTES: 250 * 1024 * 1024,
-    CRITICAL_BYTES: 280 * 1024 * 1024,
-    LIMIT_BYTES: 300 * 1024 * 1024,
-    CHECK_INTERVAL_MS: 30000,
-} as const;
-
-export const DEFAULT_USER_PREFERENCES = {
-    theme: 'dark' as const,
-    volume: 70,
-    subtitleLanguage: null,
-    audioLanguage: null,
-};
-
 export const ERROR_MESSAGES = {
     AUTH_EXPIRED: 'Please sign in again',
     AUTH_RATE_LIMITED: 'Too many sign-in attempts. Please wait a moment',

@@ -13,12 +13,10 @@ import type {
 } from '../../../modules/plex/library';
 import type { ChannelConfig } from '../../../modules/scheduler/channel-manager';
 import { isValidChannelSeed } from '../../../modules/scheduler/channel-manager/authoring/ChannelSeedPolicy';
-import {
-    buildChannelSetupStrategyBuckets,
-    buildChannelSetupStrategyBucketsCooperatively,
-} from './ChannelSetupStrategyBuilders';
+import { buildChannelSetupStrategyBucketsCooperatively } from './ChannelSetupStrategyBuilders';
 import {
     createChannelSetupFacetFamilyRecord,
+    CHANNEL_SETUP_NATIVE_FACET_FAMILIES,
     type ChannelSetupNativeFacetFamily,
 } from './ChannelSetupFacetFamilies';
 import {
@@ -32,8 +30,9 @@ import {
     type ChannelSetupPlannerLibraryCount,
     type PendingChannel,
 } from './ChannelSetupPlanningTypes';
+import { ChannelSetupPlanningIterationCheckpoint } from './ChannelSetupPlanningCheckpoint';
 import {
-    buildPeopleBreadthDiagnostics,
+    buildPeopleBreadthDiagnosticsCooperatively,
     type ChannelSetupPeopleSeriesIndexByLibraryId,
 } from './ChannelSetupPeopleSeriesIndex';
 interface ChannelSetupPlanInput {
@@ -56,6 +55,8 @@ interface ChannelSetupPlan {
     warnings: string[];
     skipped: number;
     reachedMaxChannels: boolean;
+    excludedByLimit: number;
+    diagnostics?: ChannelSetupPlannerDiagnostics;
 }
 
 type ChannelSetupPlanningLimits = {
@@ -63,94 +64,6 @@ type ChannelSetupPlanningLimits = {
     minItems: number;
 };
 
-type TruncatedPendingChannels = {
-    pending: PendingChannel[];
-    reachedMaxChannels: boolean;
-};
-
-type AllocatedPendingChannels = TruncatedPendingChannels & {
-    allocationBudgetByStrategy: ChannelSetupEstimates;
-    selectedBeforeGlobalCapByStrategy: ChannelSetupEstimates;
-    lostToAllocationByStrategy: ChannelSetupEstimates;
-};
-class ChannelSetupPlannerDiagnosticsRecorder {
-    private readonly _diagnostics: ChannelSetupPlannerDiagnostics | undefined;
-
-    constructor(
-        collectDiagnostics: boolean,
-        selectedLibraries: PlexLibrarySection[],
-        tagsByFamily: Record<ChannelSetupNativeFacetFamily, ChannelSetupFacetMap<PlexTagDirectoryItem>>,
-        peopleSeriesIndexByLibraryId: ChannelSetupPeopleSeriesIndexByLibraryId,
-        effectiveMaxChannels: number,
-        minItems: number
-    ) {
-        this._diagnostics = collectDiagnostics
-            ? createPlannerDiagnostics(
-                selectedLibraries,
-                tagsByFamily,
-                peopleSeriesIndexByLibraryId,
-                effectiveMaxChannels,
-                minItems
-            )
-            : undefined;
-    }
-
-    get diagnostics(): ChannelSetupPlannerDiagnostics | undefined {
-        return this._diagnostics;
-    }
-
-    recordCandidateFiltering(strategyBuild: {
-        candidatesBeforeMinItems: ChannelSetupEstimates;
-        candidatesAfterMinItems: ChannelSetupEstimates;
-    }): void {
-        if (!this._diagnostics) {
-            return;
-        }
-        this._diagnostics.candidatesBeforeMinItems = strategyBuild.candidatesBeforeMinItems;
-        this._diagnostics.candidatesAfterMinItems = strategyBuild.candidatesAfterMinItems;
-    }
-
-    recordStrategyBucketSizes(channels: PendingChannel[]): void {
-        if (!this._diagnostics) {
-            return;
-        }
-        this._diagnostics.strategyBucketSizes = countChannelsByStrategy(channels);
-    }
-
-    recordAfterAlternateLineups(channels: PendingChannel[]): void {
-        if (!this._diagnostics) {
-            return;
-        }
-        this._diagnostics.afterAlternateLineups = countChannelsByStrategy(channels);
-    }
-
-    recordAfterVariants(channels: PendingChannel[]): void {
-        if (!this._diagnostics) {
-            return;
-        }
-        this._diagnostics.afterVariants = countChannelsByStrategy(channels);
-    }
-
-    recordAllocation(allocation: AllocatedPendingChannels): void {
-        if (!this._diagnostics) {
-            return;
-        }
-        this._diagnostics.allocationBudgetByStrategy = { ...allocation.allocationBudgetByStrategy };
-        this._diagnostics.selectedBeforeGlobalCapByStrategy = { ...allocation.selectedBeforeGlobalCapByStrategy };
-        this._diagnostics.lostToAllocationByStrategy = { ...allocation.lostToAllocationByStrategy };
-    }
-
-    recordAfterMaxChannels(estimates: ChannelSetupEstimates): void {
-        if (!this._diagnostics) {
-            return;
-        }
-        this._diagnostics.afterMaxChannels = { ...estimates };
-        this._diagnostics.lostToMaxChannels = subtractEstimates(
-            this._diagnostics.afterVariants,
-            this._diagnostics.afterMaxChannels
-        );
-    }
-}
 const sortTagValuesByCountThenTitle = <T extends { title: string; count: number }>(values: readonly T[]): T[] => (
     [...values].sort((a, b) => {
         const countDiff = b.count - a.count;
@@ -207,12 +120,10 @@ const isSeriesDerivedChannel = (
     }
     return isTvOnlySource(channel.contentSource);
 };
-export function buildChannelSetupPlan(input: ChannelSetupPlanInput): ChannelSetupPlan {
-    return buildChannelSetupPlanInternal(input).plan;
-}
 export async function buildChannelSetupPlanCooperatively(
     input: ChannelSetupPlanInput,
-    checkpoint: () => Promise<void>
+    checkpoint: () => Promise<void>,
+    collectDiagnostics: boolean = false
 ): Promise<ChannelSetupPlan> {
     const {
         config,
@@ -231,6 +142,16 @@ export async function buildChannelSetupPlanCooperatively(
     const seedFor = resolveSeedFor(config, rawSeedFor);
     const { effectiveMaxChannels, minItems } = resolvePlanningLimits(config);
     const selectedLibraries = selectConfiguredLibraries(libraries, config);
+    const tagsByStateKey = {
+        genresByLibraryId, directorsByLibraryId, yearsByLibraryId, actorsByLibraryId, studiosByLibraryId,
+    };
+    const diagnostics = collectDiagnostics
+        ? await createPlannerDiagnostics(
+            selectedLibraries, createChannelSetupFacetFamilyRecord((descriptor) => tagsByStateKey[descriptor.stateKey]),
+            peopleSeriesIndexByLibraryId, effectiveMaxChannels, minItems,
+            new ChannelSetupPlanningIterationCheckpoint(checkpoint)
+        )
+        : undefined;
 
     const strategyBuild = await buildChannelSetupStrategyBucketsCooperatively({
         config,
@@ -246,6 +167,10 @@ export async function buildChannelSetupPlanCooperatively(
         minItems,
         seedFor,
     }, checkpoint);
+    if (diagnostics) {
+        diagnostics.candidatesBeforeMinItems = strategyBuild.candidatesBeforeMinItems;
+        diagnostics.candidatesAfterMinItems = strategyBuild.candidatesAfterMinItems;
+    }
     const showLibraryIds = new Set(
         selectedLibraries
             .filter((library) => library.type === 'show')
@@ -257,18 +182,30 @@ export async function buildChannelSetupPlanCooperatively(
         strategyBuild.strategyBuckets,
         createStrategyPriorityResolver(config)
     );
+    if (diagnostics) diagnostics.strategyBucketSizes = estimatePendingChannels(baseOrderedUnadjusted);
     const baseOrdered = normalizeSeriesPlayback(baseOrderedUnadjusted, showLibraryIds, config);
     await checkpoint();
     const withAlternateLineups = expandAlternateLineups(baseOrdered, config, seedFor);
+    if (diagnostics) diagnostics.afterAlternateLineups = estimatePendingChannels(withAlternateLineups);
     await checkpoint();
     const withVariants = expandPlaybackVariants(withAlternateLineups, showLibraryIds, config, seedFor);
     await checkpoint();
-    const { pending, reachedMaxChannels } = allocatePendingChannels(
+    const pending = selectBalancedStrategyChannels(
         withVariants,
         effectiveMaxChannels,
         createStrategyPriorityResolver(config)
     );
     const estimates = estimatePendingChannels(pending);
+    const excludedByLimit = withVariants.length - pending.length;
+    if (diagnostics) {
+        diagnostics.afterVariants = estimatePendingChannels(withVariants);
+        // Balanced allocation enforces the cap directly. There is no second truncation.
+        diagnostics.allocationBudgetByStrategy = { ...estimates };
+        diagnostics.selectedBeforeGlobalCapByStrategy = { ...estimates };
+        diagnostics.afterMaxChannels = { ...estimates };
+        diagnostics.lostToAllocationByStrategy = subtractEstimates(diagnostics.afterVariants, estimates);
+        diagnostics.lostToMaxChannels = { ...diagnostics.lostToAllocationByStrategy };
+    }
     await checkpoint();
 
     return {
@@ -276,111 +213,8 @@ export async function buildChannelSetupPlanCooperatively(
         estimates,
         warnings: [...warnings],
         skipped: strategyBuild.skipped,
-        reachedMaxChannels,
-    };
-}
-export function buildChannelSetupPlanDiagnostics(input: ChannelSetupPlanInput): ChannelSetupPlannerDiagnostics {
-    return buildChannelSetupPlanInternal(input, true).diagnostics!;
-}
-function buildChannelSetupPlanInternal(
-    input: ChannelSetupPlanInput,
-    collectDiagnostics: boolean = false
-): { plan: ChannelSetupPlan; diagnostics?: ChannelSetupPlannerDiagnostics } {
-    const {
-        config,
-        libraries,
-        playlists,
-        collectionsByLibraryId,
-        genresByLibraryId,
-        directorsByLibraryId,
-        yearsByLibraryId,
-        actorsByLibraryId,
-        studiosByLibraryId,
-        peopleSeriesIndexByLibraryId = new Map(),
-        warnings,
-        seedFor: rawSeedFor,
-    } = input;
-    const seedFor = resolveSeedFor(config, rawSeedFor);
-
-    const { effectiveMaxChannels, minItems } = resolvePlanningLimits(config);
-    const selectedLibraries = selectConfiguredLibraries(libraries, config);
-    const tagsByStateKey = {
-        genresByLibraryId,
-        directorsByLibraryId,
-        yearsByLibraryId,
-        actorsByLibraryId,
-        studiosByLibraryId,
-    };
-
-    const diagnosticsRecorder = new ChannelSetupPlannerDiagnosticsRecorder(
-        collectDiagnostics,
-        selectedLibraries,
-        createChannelSetupFacetFamilyRecord((descriptor) => tagsByStateKey[descriptor.stateKey]),
-        peopleSeriesIndexByLibraryId,
-        effectiveMaxChannels,
-        minItems
-    );
-
-    const strategyBuild = buildChannelSetupStrategyBuckets({
-        config,
-        selectedLibraries,
-        playlists,
-        collectionsByLibraryId,
-        genresByLibraryId,
-        directorsByLibraryId,
-        yearsByLibraryId,
-        actorsByLibraryId,
-        studiosByLibraryId,
-        peopleSeriesIndexByLibraryId,
-        minItems,
-        seedFor,
-    });
-    const { strategyBuckets, skipped } = strategyBuild;
-
-    diagnosticsRecorder.recordCandidateFiltering(strategyBuild);
-
-    const showLibraryIds = new Set(
-        selectedLibraries
-            .filter((library) => library.type === 'show')
-            .map((library) => library.id)
-    );
-
-    const baseOrderedUnadjusted = orderStrategyChannels(
-        strategyBuckets,
-        createStrategyPriorityResolver(config)
-    );
-
-    diagnosticsRecorder.recordStrategyBucketSizes(baseOrderedUnadjusted);
-
-    const baseOrdered = normalizeSeriesPlayback(baseOrderedUnadjusted, showLibraryIds, config);
-    const withAlternateLineups = expandAlternateLineups(baseOrdered, config, seedFor);
-
-    diagnosticsRecorder.recordAfterAlternateLineups(withAlternateLineups);
-
-    const withVariants = expandPlaybackVariants(withAlternateLineups, showLibraryIds, config, seedFor);
-
-    diagnosticsRecorder.recordAfterVariants(withVariants);
-
-    const allocation = allocatePendingChannels(
-        withVariants,
-        effectiveMaxChannels,
-        createStrategyPriorityResolver(config)
-    );
-    const { pending, reachedMaxChannels } = allocation;
-    const estimates = estimatePendingChannels(pending);
-
-    diagnosticsRecorder.recordAllocation(allocation);
-    diagnosticsRecorder.recordAfterMaxChannels(estimates);
-    const diagnostics = diagnosticsRecorder.diagnostics;
-
-    return {
-        plan: {
-            pendingChannels: pending,
-            estimates,
-            warnings: [...warnings],
-            skipped,
-            reachedMaxChannels,
-        },
+        reachedMaxChannels: excludedByLimit > 0,
+        excludedByLimit,
         ...(diagnostics ? { diagnostics } : {}),
     };
 }
@@ -565,23 +399,6 @@ function expandPlaybackVariants(
     }
     return withVariants;
 }
-function allocatePendingChannels(
-    channels: PendingChannel[],
-    effectiveMaxChannels: number,
-    getStrategyPriority: (strategy: SetupStrategyKey) => number
-): AllocatedPendingChannels {
-    const pending = selectBalancedStrategyChannels(channels, effectiveMaxChannels, getStrategyPriority);
-    const selectedEstimates = countChannelsByStrategy(pending);
-    const sourceEstimates = countChannelsByStrategy(channels);
-
-    return {
-        pending,
-        reachedMaxChannels: channels.length > effectiveMaxChannels,
-        allocationBudgetByStrategy: selectedEstimates,
-        selectedBeforeGlobalCapByStrategy: selectedEstimates,
-        lostToAllocationByStrategy: subtractEstimates(sourceEstimates, selectedEstimates),
-    };
-}
 function selectBalancedStrategyChannels(
     channels: PendingChannel[],
     effectiveMaxChannels: number,
@@ -652,21 +469,22 @@ function estimatePendingChannels(pending: PendingChannel[]): ChannelSetupEstimat
     }
     return estimates;
 }
-function buildFacetCountDiagnostics(
+async function buildFacetCountDiagnostics(
     library: PlexLibrarySection,
     tags: readonly PlexTagDirectoryItem[],
-    minItems: number
-): ChannelSetupPlannerFacetCountDiagnostics {
-    const knownCounts = sortTagValuesByCountThenTitle(
-        tags
-            .filter((tag): tag is PlexTagDirectoryItem & { count: number } => tag.count !== null)
-            .map((tag) => ({ title: tag.title, count: tag.count }))
-    );
-    const unknownCountTitles = sortTagTitles(
-        tags
-            .filter((tag) => tag.count === null)
-            .map((tag) => tag.title)
-    );
+    minItems: number,
+    iterationCheckpoint: ChannelSetupPlanningIterationCheckpoint
+): Promise<ChannelSetupPlannerFacetCountDiagnostics> {
+    const known: Array<{ title: string; count: number }> = [];
+    const unknown: string[] = [];
+    for (const tag of tags) {
+        if (tag.count === null) unknown.push(tag.title);
+        else known.push({ title: tag.title, count: tag.count });
+        const pause = iterationCheckpoint.afterIteration();
+        if (pause) await pause;
+    }
+    const knownCounts = sortTagValuesByCountThenTitle(known);
+    const unknownCountTitles = sortTagTitles(unknown);
     const belowMinItems = knownCounts.filter((tag) => tag.count < minItems);
 
     return {
@@ -684,25 +502,24 @@ function buildFacetCountDiagnostics(
         sampleBelowMinItems: toCountSamples(belowMinItems),
     };
 }
-function buildDecadeFacetCountDiagnostics(
+async function buildDecadeFacetCountDiagnostics(
     library: PlexLibrarySection,
     yearTags: readonly PlexTagDirectoryItem[],
-    minItems: number
-): ChannelSetupPlannerFacetCountDiagnostics {
+    minItems: number,
+    iterationCheckpoint: ChannelSetupPlanningIterationCheckpoint
+): Promise<ChannelSetupPlannerFacetCountDiagnostics> {
     const decades = new Map<number, { totalCount: number; hasUnknownCount: boolean }>();
 
     for (const yearTag of yearTags) {
         const decade = toChannelSetupDecadeValue(yearTag.title);
-        if (decade === null) {
-            continue;
+        if (decade !== null) {
+            const entry = decades.get(decade) ?? { totalCount: 0, hasUnknownCount: false };
+            if (yearTag.count === null) entry.hasUnknownCount = true;
+            else entry.totalCount += yearTag.count;
+            decades.set(decade, entry);
         }
-        const entry = decades.get(decade) ?? { totalCount: 0, hasUnknownCount: false };
-        if (yearTag.count === null) {
-            entry.hasUnknownCount = true;
-        } else {
-            entry.totalCount += yearTag.count;
-        }
-        decades.set(decade, entry);
+        const pause = iterationCheckpoint.afterIteration();
+        if (pause) await pause;
     }
 
     const knownCounts = sortTagValuesByCountThenTitle(
@@ -732,48 +549,39 @@ function buildDecadeFacetCountDiagnostics(
         sampleBelowMinItems: toCountSamples(belowMinItems),
     };
 }
-function createPlannerDiagnostics(
+async function createPlannerDiagnostics(
     selectedLibraries: PlexLibrarySection[],
     tagsByFamily: Record<ChannelSetupNativeFacetFamily, ChannelSetupFacetMap<PlexTagDirectoryItem>>,
     peopleSeriesIndexByLibraryId: ChannelSetupPeopleSeriesIndexByLibraryId,
     effectiveMaxChannels: number,
-    minItems: number
-): ChannelSetupPlannerDiagnostics {
-    const toCounts = (
-        valuesByLibraryId: ChannelSetupFacetMap<PlexTagDirectoryItem>
-    ): ChannelSetupPlannerLibraryCount[] => selectedLibraries.map((library) => ({
-        libraryId: library.id,
-        libraryName: library.title,
-        count: valuesByLibraryId.get(library.id)?.length ?? 0,
-    }));
-    const toFacetCountDiagnostics = (
-        valuesByLibraryId: ChannelSetupFacetMap<PlexTagDirectoryItem>
-    ): ChannelSetupPlannerFacetCountDiagnostics[] => selectedLibraries.map((library) =>
-        buildFacetCountDiagnostics(library, valuesByLibraryId.get(library.id) ?? [], minItems)
-    );
-    const toDecadeFacetCountDiagnostics = (): ChannelSetupPlannerFacetCountDiagnostics[] => selectedLibraries.map((library) =>
-        buildDecadeFacetCountDiagnostics(library, tagsByFamily.decades.get(library.id) ?? [], minItems)
-    );
-
+    minItems: number,
+    iterationCheckpoint: ChannelSetupPlanningIterationCheckpoint
+): Promise<ChannelSetupPlannerDiagnostics> {
+    const fetchedTagsByFamily = createChannelSetupFacetFamilyRecord<ChannelSetupPlannerLibraryCount[]>(() => []);
+    const tagCountDiagnosticsByFamily = createChannelSetupFacetFamilyRecord<ChannelSetupPlannerFacetCountDiagnostics[]>(() => []);
+    for (const family of CHANNEL_SETUP_NATIVE_FACET_FAMILIES) {
+        for (const library of selectedLibraries) {
+            const tags = tagsByFamily[family].get(library.id) ?? [];
+            fetchedTagsByFamily[family].push({ libraryId: library.id, libraryName: library.title, count: tags.length });
+            const diagnostic = family === 'decades'
+                ? await buildDecadeFacetCountDiagnostics(library, tags, minItems, iterationCheckpoint)
+                : await buildFacetCountDiagnostics(library, tags, minItems, iterationCheckpoint);
+            tagCountDiagnosticsByFamily[family].push(diagnostic);
+        }
+    }
     return {
         effectiveMaxChannels,
         minItems,
         allocationMode: 'priority-balanced-round-robin',
-        fetchedTagsByFamily: createChannelSetupFacetFamilyRecord((descriptor) =>
-            toCounts(tagsByFamily[descriptor.family])
-        ),
-        tagCountDiagnosticsByFamily: createChannelSetupFacetFamilyRecord((descriptor) =>
-            descriptor.family === 'decades'
-                ? toDecadeFacetCountDiagnostics()
-                : toFacetCountDiagnostics(tagsByFamily[descriptor.family])
-        ),
-        peopleBreadthDiagnostics: buildPeopleBreadthDiagnostics({
+        fetchedTagsByFamily,
+        tagCountDiagnosticsByFamily,
+        peopleBreadthDiagnostics: await buildPeopleBreadthDiagnosticsCooperatively({
             libraries: selectedLibraries,
             actorsByLibraryId: tagsByFamily.actors,
             directorsByLibraryId: tagsByFamily.directors,
             peopleSeriesIndexByLibraryId,
             minItems,
-        }),
+        }, iterationCheckpoint),
         candidatesBeforeMinItems: createEmptyChannelSetupEstimates(),
         candidatesAfterMinItems: createEmptyChannelSetupEstimates(),
         strategyBucketSizes: createEmptyChannelSetupEstimates(),
@@ -785,18 +593,6 @@ function createPlannerDiagnostics(
         afterMaxChannels: createEmptyChannelSetupEstimates(),
         lostToMaxChannels: createEmptyChannelSetupEstimates(),
     };
-}
-function countChannelsByStrategy(channels: PendingChannel[]): ChannelSetupEstimates {
-    const estimates = createEmptyChannelSetupEstimates();
-    for (const channel of channels) {
-        estimates.total += 1;
-        const strategyKey = channel.buildStrategy as SetupStrategyKey | undefined;
-        if (!strategyKey) {
-            continue;
-        }
-        estimates[strategyKey] += 1;
-    }
-    return estimates;
 }
 function subtractEstimates(
     source: ChannelSetupEstimates,

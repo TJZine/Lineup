@@ -9,56 +9,16 @@ Lineup does not have a single unified Plex API class. Each Plex concern is owned
 
 | Interface | Source | Concern |
 |-----------|--------|---------|
-| `IPlexAuth` | `src/modules/plex/auth/interfaces.ts` | OAuth PIN flow, token management |
-| `IPlexServerDiscovery` | `src/modules/plex/discovery/interfaces.ts` | Server discovery, connection testing, selection |
-| `IPlexLibrary` | `src/modules/plex/library/interfaces.ts` | Library browsing, metadata, search |
-| `IPlexStreamResolver` | `src/modules/plex/stream/contracts/interfaces.ts` | Stream URL resolution, transcode sessions |
+| `IPlexAuth` | [Auth interfaces](../../src/modules/plex/auth/interfaces.ts) | OAuth PIN flow, token management |
+| `IPlexServerDiscovery` | [Discovery interfaces](../../src/modules/plex/discovery/interfaces.ts) | Server discovery, connection testing, selection |
+| `IPlexLibrary` | [Library interfaces](../../src/modules/plex/library/interfaces.ts) | Library browsing, metadata, search |
+| `IPlexStreamResolver` | [Stream interfaces](../../src/modules/plex/stream/contracts/interfaces.ts) | Stream URL resolution, transcode sessions |
 
 These are composed at the application composition root, not through interface inheritance.
 
 ## Authentication (`IPlexAuth`)
 
-Pin-based OAuth flow for TV devices. Supports Plex Home user switching.
-
-```typescript
-type PlexCurrentCredentialValidity =
-  | { kind: 'active_valid' }
-  | { kind: 'managed_profile_invalid'; accountValid: true }
-  | { kind: 'account_expired' }
-  | { kind: 'superseded' };
-
-type PlexPinCancellationResult =
-  | { kind: 'canceled' }
-  | { kind: 'cleanup-failed' };
-
-interface IPlexAuth {
-  requestPin(options?: { signal?: AbortSignal | null }): Promise<PlexPinRequest>;
-  checkPinStatus(pinId: number, options?: { signal?: AbortSignal | null }): Promise<PlexPinRequest>;
-  cancelPin(pinId: number): Promise<PlexPinCancellationResult>;
-  pollForPin(pinId: number, options?: { signal?: AbortSignal | null }): Promise<PlexPinRequest>;
-  validateToken(token: string, options?: { signal?: AbortSignal | null }): Promise<boolean>;
-  validateStoredCredentials(options?: {
-    signal?: AbortSignal | null;
-  }): Promise<PlexStoredCredentialsValidationResult>;
-  probeCurrentCredentialValidity(options?: {
-    signal?: AbortSignal | null;
-  }): Promise<PlexCurrentCredentialValidity>;
-  getHomeUsers(options?: { signal?: AbortSignal | null }): Promise<PlexHomeUser[]>;
-  switchHomeUser(userId: string, options?: { pin?: string | null; signal?: AbortSignal | null }): Promise<void>;
-  getActiveUserId(): string | null;
-  getAccountUserId(): string | null;
-  logoutActiveUser(): Promise<void>;
-  readStoredCredentialsAndClearCorruption(): PlexStoredCredentialsReadResult;
-  storeCredentials(auth: PlexAuthData, options?: { emitAuthChange?: boolean }): void;
-  clearCredentials(): void;
-  isAuthenticated(): boolean;
-  getCurrentUser(): PlexAuthToken | null;
-  // Plex.tv account/Home credential headers; PMS callers use discovery-owned resource headers.
-  getAuthHeaders(): Record<string, string>;
-  on(event: 'authChange', handler: (isAuthenticated: boolean) => void): IDisposable;
-  on(event: 'profileChange', handler: (payload: { fromUserId: string | null; toUserId: string }) => void): IDisposable;
-}
-```
+PIN-based OAuth flow for TV devices. Supports Plex Home user switching.
 
 Stored-credentials reads distinguish `missing`, `available`, and `corrupted`. Corrupted payloads are cleared by `PlexAuth` and surfaced distinctly from first-run missing state. The stored-credential read/write/clear methods are synchronous local storage and in-memory state operations; they do not imply an async persistence backend.
 
@@ -78,7 +38,7 @@ PIN, profile-switch, and main-account logout success is fixed immediately after 
 Caller-provided cancellation signals on `requestPin()`, `checkPinStatus()`, `pollForPin()`, `validateToken()`, `getHomeUsers()`, and `switchHomeUser()` rethrow the caller's raw `AbortError` or abort reason so callers can distinguish explicit cancellation from Plex failures. `cancelPin()` remains the normal best-effort PIN cancellation API.
 
 `PlexAuthConfig.clientIdentifier` is resolved once at config assembly (`createDefaultPlexAuthConfig`) and treated as already-resolved input by `PlexAuth`.
-Canonical Plex identity metadata and identity-header assembly live in `src/modules/plex/auth/config.ts`; auth transport, platform identity, and stream callers consume or adapt those values instead of generating independent product/device metadata.
+Canonical Plex identity metadata and identity-header assembly live in [auth config](../../src/modules/plex/auth/config.ts); auth transport, platform identity, and stream callers consume or adapt those values instead of generating independent product/device metadata.
 `validateToken()` returns `false` only for explicit auth-invalid (`401`/`403`) outcomes. Timeout, service/network failures, and malformed success payloads throw typed `PlexApiError` failures; caller-triggered aborts are rethrown as raw aborts instead.
 `probeCurrentCredentialValidity()` is a read-only, race-aware cloud probe for PMS
 authorization classification. It does not acquire credential authority or expose
@@ -91,104 +51,7 @@ Plex cloud `5xx` responses surface as retryable `SERVER_ERROR` failures; transpo
 
 ## Library Access (`IPlexLibrary`)
 
-Retrieving content metadata. Supports libraries, collections, playlists, TV show hierarchy, tag directories, and search.
-
-```typescript
-type PlexTagDirectoryUnsupportedReason = 'unavailable' | 'empty';
-
-type PlexLibraryRequestIntent = 'preview' | 'background';
-
-class PlexLibraryScopeSupersededError extends Error {}
-
-function isPlexLibraryScopeSupersededError(
-  error: unknown
-): error is PlexLibraryScopeSupersededError;
-
-interface PlexTagDirectoryQueryOptions {
-  type: number;
-  signal?: AbortSignal | null;
-  onUnsupported?: (reason: PlexTagDirectoryUnsupportedReason) => void;
-  requireEntries?: boolean;
-  requestIntent?: PlexLibraryRequestIntent;
-}
-
-type PlexLibraryAuthorizationFailure =
-  | { kind: 'account_auth_expired' }
-  | { kind: 'managed_profile_auth_invalid' }
-  | { kind: 'profile_server_access_denied' };
-
-interface PlexLibraryEvents {
-  authorizationFailure: PlexLibraryAuthorizationFailure;
-  libraryRefreshed: { libraryId: string };
-}
-
-interface IPlexLibrary {
-  getLibraries(options?: {
-    signal?: AbortSignal | null;
-    includeItemCounts?: boolean;
-    itemCountConcurrency?: number;
-  }): Promise<PlexLibrarySection[]>;
-
-  getLibrary(
-    libraryId: string,
-    options?: { signal?: AbortSignal | null }
-  ): Promise<PlexLibrarySection | null>;
-
-  getLibraryItems(libraryId: string, options?: LibraryQueryOptions): Promise<PlexMediaItem[]>;
-
-  getLibraryItemCount(libraryId: string, options?: LibraryQueryOptions): Promise<number | null>;
-
-  getItem(ratingKey: string, options?: { signal?: AbortSignal | null }): Promise<PlexMediaItem | null>;
-
-  getShows(libraryId: string, options?: { signal?: AbortSignal | null }): Promise<PlexMediaItem[]>;
-
-  getShowSeasons(showKey: string, options?: { signal?: AbortSignal | null }): Promise<PlexSeason[]>;
-
-  getSeasonEpisodes(seasonKey: string, options?: { signal?: AbortSignal | null }): Promise<PlexMediaItem[]>;
-
-  getShowEpisodes(showKey: string, options?: { signal?: AbortSignal | null }): Promise<PlexMediaItem[]>;
-
-  search(query: string, options?: SearchOptions): Promise<PlexMediaItem[]>;
-
-  getCollections(libraryId: string, options?: {
-    signal?: AbortSignal | null;
-    requestIntent?: PlexLibraryRequestIntent;
-  }): Promise<PlexCollection[]>;
-
-  getCollectionItems(collectionKey: string, options?: { signal?: AbortSignal | null }): Promise<PlexMediaItem[]>;
-
-  getPlaylists(options?: {
-    signal?: AbortSignal | null;
-    requestIntent?: PlexLibraryRequestIntent;
-  }): Promise<PlexPlaylist[]>;
-
-  getPlaylistItems(playlistKey: string, options?: { signal?: AbortSignal | null }): Promise<PlexMediaItem[]>;
-
-  getActors(libraryId: string, options: PlexTagDirectoryQueryOptions): Promise<PlexTagDirectoryItem[]>;
-
-  getStudios(libraryId: string, options: PlexTagDirectoryQueryOptions): Promise<PlexTagDirectoryItem[]>;
-
-  getGenres(libraryId: string, options: PlexTagDirectoryQueryOptions): Promise<PlexTagDirectoryItem[]>;
-
-  getDirectors(libraryId: string, options: PlexTagDirectoryQueryOptions): Promise<PlexTagDirectoryItem[]>;
-
-  getYears(libraryId: string, options: PlexTagDirectoryQueryOptions): Promise<PlexTagDirectoryItem[]>;
-
-  getImageUrl(imagePath: string, width?: number, height?: number): string | null;
-
-  refreshLibrary(libraryId: string): Promise<void>;
-
-  on<K extends keyof PlexLibraryEvents>(
-    event: K,
-    handler: (payload: PlexLibraryEvents[K]) => void
-  ): IDisposable;
-
-  off<K extends keyof PlexLibraryEvents>(
-    event: K,
-    handler: (payload: PlexLibraryEvents[K]) => void
-  ): void;
-}
-```
+Retrieving content metadata. Supports libraries, collections, playlists, TV show hierarchy, tag directories, and search. See the [library interfaces](../../src/modules/plex/library/interfaces.ts) and [library types](../../src/modules/plex/library/types.ts).
 
 `getLibrary()` returns `null` only when the id is not present in a valid fetched section list. Unavailable or malformed section-list fetches throw `PlexLibraryError`.
 Across the rest of the library surface, `null` and empty arrays are reserved for real Plex not-found or empty-success outcomes such as `404` item lookups, empty metadata lists, or unsupported tag directories. Malformed payloads, empty `200` response bodies, timeout failures, and server errors reject with `PlexLibraryError` instead of collapsing into semantic empties.
@@ -225,118 +88,7 @@ Caller cancellation remains distinct and takes precedence at each observation bo
 
 ## Server Discovery (`IPlexServerDiscovery`)
 
-Manages server discovery, connection testing, and selection.
-
-```typescript
-type PlexServerSelectionFailureReason =
-  | 'unreachable'
-  | 'auth_required'
-  | 'access_denied';
-
-type PlexServerSelectionResult =
-  | { kind: 'selected'; receipt: PlexDiscoverySelectionReceipt }
-  | { kind: 'server_not_found' }
-  | { kind: 'connection_unavailable'; reason: PlexServerSelectionFailureReason };
-
-class PlexDiscoverySelectionSupersededError extends Error {}
-
-function isPlexDiscoverySelectionSupersededError(
-  error: unknown
-): error is PlexDiscoverySelectionSupersededError;
-
-type PlexSavedServerRestoreResult =
-  | { kind: 'skipped_no_servers' }
-  | { kind: 'skipped_no_saved_server' }
-  | { kind: 'already_selected'; serverId: string; receipt: PlexDiscoverySelectionReceipt }
-  | { kind: 'selected'; serverId: string; receipt: PlexDiscoverySelectionReceipt }
-  | {
-      kind: 'selection_failed';
-      serverId: string;
-      reason: 'server_not_found' | PlexServerSelectionFailureReason;
-    };
-
-interface PlexDiscoverySelectedServerSnapshot {
-  server: PlexServer | null;
-  connection: PlexConnection | null;
-  storedServerId: string | null;
-}
-
-interface PlexDiscoverySignalOptions {
-  signal?: AbortSignal | null;
-}
-
-type PlexSelectedServerAccessTokenRefreshResult =
-  | { kind: 'updated' }
-  | { kind: 'unchanged' }
-  | { kind: 'selected_server_unavailable' };
-
-interface IPlexServerDiscovery {
-  discoverServers(options?: PlexDiscoverySignalOptions): Promise<PlexServer[]>;
-
-  refreshServers(options?: PlexDiscoverySignalOptions): Promise<PlexServer[]>;
-
-  initialize(options?: PlexDiscoverySignalOptions): Promise<PlexSavedServerRestoreResult>;
-
-  setStorageKeys(selectedServerKey: string, serverHealthKey: string): void;
-
-  testConnection(
-    server: PlexServer,
-    connection: PlexConnection,
-    options?: PlexDiscoverySignalOptions
-  ): Promise<number | 'auth_required' | 'access_denied' | null>;
-
-  findFastestConnection(server: PlexServer, options?: PlexDiscoverySignalOptions): Promise<{
-    connection: PlexConnection | null;
-    authRequired: boolean;
-    authState: 'auth_required' | 'access_denied' | null;
-  }>;
-
-  selectServer(serverId: string, options?: PlexDiscoverySignalOptions): Promise<PlexServerSelectionResult>;
-
-  getSelectedServer(): PlexServer | null;
-
-  getSelectedConnection(): PlexConnection | null;
-
-  getServerUri(): string | null;
-
-  getSelectedServerAuthHeaders(): Record<string, string>;
-
-  getSelectedServerAccessToken(): string | null;
-
-  refreshSelectedServerAccessToken(
-    expectedAccessToken: string,
-    options?: PlexDiscoverySignalOptions
-  ): Promise<PlexSelectedServerAccessTokenRefreshResult>;
-
-  getHttpsConnection(): PlexConnection | null;
-
-  getRelayConnection(): PlexConnection | null;
-
-  getActiveConnectionUri(): string | null;
-
-  clearSelection(): void;
-
-  captureSelectedServerSnapshot(): PlexDiscoverySelectedServerSnapshot;
-
-  restoreSelectedServerSnapshot(
-    snapshot: PlexDiscoverySelectedServerSnapshot
-  ): PlexDiscoverySelectionReceipt;
-
-  captureCurrentSelectionReceipt(): PlexDiscoverySelectionReceipt | null;
-
-  getSelectionReceiptSignal(receipt: PlexDiscoverySelectionReceipt): AbortSignal;
-
-  assertSelectionReceiptCurrent(receipt: PlexDiscoverySelectionReceipt): void;
-
-  getServers(): PlexServer[];
-
-  isConnected(): boolean;
-
-  on(event: 'serverChange', handler: (server: PlexServer | null) => void): IDisposable;
-
-  on(event: 'connectionChange', handler: (uri: string | null) => void): IDisposable;
-}
-```
+Manages server discovery, connection testing, and selection. See the [discovery interfaces](../../src/modules/plex/discovery/interfaces.ts) and [selection store](../../src/modules/plex/discovery/ServerSelectionStore.ts).
 
 Discovery list and selected-server getters return defensive snapshots. Startup initialization returns a saved-server restore result so callers can distinguish each restore branch:
 
@@ -344,13 +96,19 @@ Discovery list and selected-server getters return defensive snapshots. Startup i
 - `skipped_no_saved_server`: discovery found servers, but there is no saved server id to restore.
 - `already_selected`: the saved server is already the active selection.
 - `selected`: the saved server was restored and selected.
-- `selection_failed`: the saved server id could not be selected; inspect `reason` for `server_not_found`, `unreachable`, `auth_required`, or `access_denied`. When a saved id exists but discovery returns no servers, initialization returns `selection_failed` with `server_not_found` and clears that stale saved selection.
+- `selection_failed`: the saved server id could not be selected; inspect `reason` for `server_not_found`, `unreachable`, `auth_required`, or `access_denied`. A server not found in the discovered list returns `selection_failed` with `server_not_found` and clears that stale saved selection. An unreachable saved server remains a durable preference without a live connection, so Connect can be retried. An unavailable preference read is an error, not a confirmed absence.
 
 Successful selection and saved-server restore results carry an opaque discovery-owned receipt. Callers may obtain its read-only invalidation signal and assert currentness through the discovery port, but cannot construct, compare, advance, or abort discovery authority. A successful replacement selection, clear, real storage-key change, or snapshot restore aborts prior receipts before mutating selected state. Failed probes and idempotent same-key configuration leave the current receipt valid. Snapshot restoration returns a fresh receipt for the restored selected or unselected scope; `captureCurrentSelectionReceipt()` remains selected-only.
 
 Callers may cancel their own discovery wait with `AbortSignal` without canceling the shared in-flight discovery used by other callers. Connection probes and selected-server selection accept caller cancellation signals and rethrow the caller's raw abort reason instead of converting explicit cancellation into an unreachable-server result.
 
 Server selection and saved-server initialization capture one discovery-local monotonic context before discovery or probing. A storage/profile transition, authoritative clear, or snapshot restore supersedes older work even when later storage keys reuse the same text. Superseded selection rejects with `PlexDiscoverySelectionSupersededError`; it is not a selection-result kind, abort, or application error code. Callers may classify it through `isPlexDiscoverySelectionSupersededError()` but do not own or construct selection validity. Caller abort remains the first observation at every continuation and therefore retains its raw reason when cancellation and supersession coincide.
+
+The profile-scoped [selection store](../../src/modules/plex/discovery/ServerSelectionStore.ts) is the durable owner of the selected server ID. Selection and clear verify the stored value by readback. Transaction rollback can restore a saved-only selection without claiming a live connection. The scoped key wins even if an old auth envelope lists another server.
+A missing key stays unselected. Only credential validation may refresh auth
+metadata during Connect. A positive probe is validated before selection so an
+expired managed profile can return to the picker without replacing either
+profile’s preference. Normal credential serialization omits retired metadata, including the unused device key.
 
 Selection revalidates before each probe continuation and before every selected-state, selected-id, event, health, and successful-return suffix. Snapshot restore validates its discovery-owned capture before advancing the context; clear and restore then guard their own synchronous mutation/event suffixes, so a re-entrant `serverChange` listener cannot continue under a newly selected storage context. Standalone `testConnection()` and `findFastestConnection()` retain their existing transport contracts.
 
@@ -371,7 +129,7 @@ that need PMS authorization use the dedicated selected-server header/token seams
 
 ## Stream Resolution (`IPlexStreamResolver`)
 
-Converting metadata into a playable URL with codec analysis, direct-play eligibility, and transcode session management.
+Converting metadata into a playable URL with codec analysis, direct-play eligibility, and transcode session management. See the [stream interfaces](../../src/modules/plex/stream/contracts/interfaces.ts) and [stream types](../../src/modules/plex/stream/contracts/types.ts).
 
 Direct PMS stream transports use the same bounded authorization policy as library
 requests. A `401` refreshes the selected resource once; a changed PMS token permits
@@ -383,190 +141,9 @@ stop requests also retain the discovery-owned selection receipt across every asy
 continuation. A replacement selection supersedes the request before retry or
 classification even when both resources happen to expose the same PMS token.
 
-```typescript
-type StreamResolverErrorStage =
-  | 'media_selection'
-  | 'burn_in_selected_part';
-
-interface StreamResolverError {
-  code: PlexStreamErrorCode;
-  message: string;
-  recoverable: boolean;
-  retryAfterMs?: number;
-  stage?: StreamResolverErrorStage;
-}
-
-interface StreamResolverEventMap {
-  error: StreamResolverError;
-}
-
-interface IPlexStreamResolver {
-  resolveStream(request: StreamRequest): Promise<StreamDecision>;
-
-  stopTranscodeSession(sessionId: string): Promise<void>;
-
-  canDirectPlay(item: PlexStreamMediaItem): boolean;
-
-  /** Throws StreamResolverError synchronously when a transcode URL cannot be built. */
-  getTranscodeUrl(itemKey: string, options: HlsOptions): string;
-
-  fetchUniversalTranscodeDecision(
-    itemKey: string,
-    request: NonNullable<StreamDecision['transcodeRequest']>
-  ): Promise<NonNullable<StreamDecision['serverDecision']>>;
-
-  on<K extends keyof StreamResolverEventMap>(
-    event: K,
-    handler: (payload: StreamResolverEventMap[K]) => void
-  ): IDisposable;
-
-  off<K extends keyof StreamResolverEventMap>(
-    event: K,
-    handler: (payload: StreamResolverEventMap[K]) => void
-  ): void;
-}
-```
-
 ### `StreamDecision`
 
-The resolved stream decision includes playback URL, codec details, subtitle delivery, diagnostics, and available track lists:
-
-```typescript
-interface StreamDecision {
-  playbackUrl: string;
-
-  resolvedBaseUrl?: string;
-
-  protocol: 'hls' | 'http';
-
-  isDirectPlay: boolean;
-
-  isTranscoding: boolean;
-
-  container: string;
-
-  videoCodec: string;
-
-  audioCodec: string;
-
-  subtitleDelivery: 'embed' | 'sidecar' | 'burn' | 'none';
-
-  sessionId: string;
-
-  mediaIndex: number;
-
-  partIndex: number;
-
-  partKey: string;
-
-  selectedAudioStream: PlexStream | null;
-
-  selectedSubtitleStream: PlexStream | null;
-
-  availableAudioStreams?: PlexStream[];
-
-  availableSubtitleStreams?: PlexStream[];
-
-  width: number;
-
-  height: number;
-
-  bitrate: number;
-
-  source?: {
-    container: string;
-    videoCodec: string;
-    audioCodec: string;
-    width: number;
-    height: number;
-    bitrate: number;
-    hdr?: string;
-    dynamicRange?: string;
-    doviPresent?: boolean;
-    doviProfile?: string;
-  };
-
-  directPlay?: {
-    allowed: boolean;
-    reasons: string[];
-  };
-
-  hdr10Fallback?: {
-    mode: 'off' | 'smart' | 'force';
-    applied: boolean;
-    reason: 'none' | 'smart' | 'force';
-    debugWhy: string;
-    hideDolbyVision: boolean;
-    forcedHls: boolean;
-  };
-
-  subtitleBurnIn?: {
-    requested: boolean;
-    confirmed?: boolean;
-    reason: 'requested' | 'format_required' | 'none';
-    subtitleStreamId?: string;
-    subtitleMode?: 'none' | 'burn';
-  };
-
-  audioFallback?: {
-    fromCodec: string;
-    toCodec: string;
-    reason: string;
-  };
-
-  transcodeRequest?: StreamDecisionTranscodeRequest;
-
-  serverDecision?: {
-    fetchedAt: number;
-    videoDecision?: string;
-    audioDecision?: string;
-    subtitleDecision?: string;
-    streams?: PlexStreamDecision[];
-    decisionCode?: string;
-    decisionText?: string;
-  };
-}
-
-interface PlexStreamDecision {
-  id?: string;
-  streamType?: 1 | 2 | 3;
-  decision?: string;
-}
-
-type StreamDecisionTranscodeRequestBase = {
-  sessionId: string;
-  startOffsetMs: number;
-  startOffsetSeconds: number;
-  transcodeCompatMode: boolean;
-  transcodeQuality: TranscodeQualityOption | null;
-  mediaIndex?: number;
-  partIndex?: number;
-  audioStreamId?: string;
-  hideDolbyVision?: true;
-};
-
-type StreamDecisionTranscodeRequestBitrate =
-  | {
-      maxBitrate?: undefined;
-      maxBitrateReason: 'none';
-    }
-  | {
-      maxBitrate: number;
-      maxBitrateReason: 'explicit' | 'quality' | 'explicit_quality';
-    };
-
-type StreamDecisionTranscodeRequest = StreamDecisionTranscodeRequestBase &
-  StreamDecisionTranscodeRequestBitrate & (
-  | {
-      subtitleStreamId?: undefined;
-      subtitleMode?: undefined;
-    }
-  | {
-      subtitleStreamId: string;
-      subtitleMode: 'burn';
-    }
-);
-```
+The [`StreamDecision`](../../src/modules/plex/stream/contracts/types.ts) type includes playback URL, codec details, subtitle delivery, diagnostics, and available track lists.
 
 Lineup currently resolves transcode/direct-stream sessions through Plex
 universal HLS only. DASH remains out of scope until it is deliberately validated

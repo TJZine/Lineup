@@ -20,10 +20,8 @@ describe('player runtime chrome host plane', () => {
     });
 
     it('keeps the host stylesheet in the composed shell bundle', () => {
-        const shellCss = read('src/styles/shell.css');
         const composedShellCss = readComposedCss('src/styles/shell.css');
 
-        expect(shellCss).toContain("@import url('./shell.player-runtime-chrome.css');");
         expect(composedShellCss).toContain('.runtime-chrome-host');
     });
 });

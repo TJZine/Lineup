@@ -109,52 +109,6 @@ export async function buildChannelSetupPeopleIndexForLibrary(options: {
     );
 }
 
-export function createPeopleSeriesIndexFromEpisodes(
-    library: PlexLibrarySection,
-    episodes: readonly PlexMediaItem[]
-): ChannelSetupPeopleSeriesLibraryIndex {
-    return createPeopleIndexFromItems(library, episodes);
-}
-
-export function createPeopleIndexFromItems(
-    library: PlexLibrarySection,
-    items: readonly PlexMediaItem[]
-): ChannelSetupPeopleSeriesLibraryIndex {
-    const mutable: MutablePeopleIndex = {
-        actors: new Map(),
-        directors: new Map(),
-    };
-
-    for (const item of items) {
-        if (library.type === 'show') {
-            const seriesKey = getEpisodeSeriesKey(library.id, item);
-            if (!seriesKey) {
-                continue;
-            }
-            addItemPeople(mutable.actors, item.actors, seriesKey);
-            addItemPeople(mutable.directors, item.directors, seriesKey);
-        } else {
-            addItemPeople(mutable.actors, item.actors, null);
-            addItemPeople(mutable.directors, item.directors, null);
-        }
-    }
-
-    return {
-        libraryId: library.id,
-        libraryName: library.title,
-        actorsByName: freezeEntryMap(mutable.actors),
-        directorsByName: freezeEntryMap(mutable.directors),
-    };
-}
-
-export async function createPeopleSeriesIndexFromEpisodesCooperatively(
-    library: PlexLibrarySection,
-    episodes: readonly PlexMediaItem[],
-    checkpoint: () => Promise<void>
-): Promise<ChannelSetupPeopleSeriesLibraryIndex> {
-    return createPeopleIndexFromItemsCooperatively(library, episodes, checkpoint);
-}
-
 export async function createPeopleIndexFromItemsCooperatively(
     library: PlexLibrarySection,
     items: readonly PlexMediaItem[],
@@ -267,21 +221,7 @@ export function peopleTagMeetsEligibility(options: {
     );
 }
 
-export function collectPeopleTagEligibility(options: {
-    indexByLibraryId: ChannelSetupPeopleSeriesIndexByLibraryId | undefined;
-    library: PlexLibrarySection;
-    family: ChannelSetupPeopleFamily;
-    tags: readonly PlexTagDirectoryItem[];
-    minItems: number;
-}): ChannelSetupPeopleTagEligibility[] {
-    return sortTagsByCountThenTitle(options.tags).map((tag) => ({
-        tag,
-        passesEligibility: peopleTagMeetsEligibility({ ...options, tag }),
-        itemCount: getPeopleTagItemCount({ ...options, tag }),
-    }));
-}
-
-export async function collectPeopleTagEligibilityCooperatively(
+async function collectPeopleTagEligibilityCooperatively(
     options: {
         indexByLibraryId: ChannelSetupPeopleSeriesIndexByLibraryId | undefined;
         library: PlexLibrarySection;
@@ -304,48 +244,6 @@ export async function collectPeopleTagEligibilityCooperatively(
         }
     }
     return eligibility;
-}
-
-export function buildCrossLibraryPeopleSourceGroups(options: {
-    libraries: readonly PlexLibrarySection[];
-    tagsByLibraryId: ReadonlyMap<string, readonly PlexTagDirectoryItem[]>;
-    indexByLibraryId: ChannelSetupPeopleSeriesIndexByLibraryId | undefined;
-    family: ChannelSetupPeopleFamily;
-    minItems: number;
-    createSource: (library: PlexLibrarySection, tag: PlexTagDirectoryItem) => ChannelConfig['contentSource'];
-}): ChannelSetupPeopleTagSourceGroup[] {
-    const grouped = new Map<string, ChannelSetupPeopleTagSourceGroup>();
-
-    for (const library of options.libraries) {
-        for (const tag of sortTagsByCountThenTitle(options.tagsByLibraryId.get(library.id) ?? [])) {
-            const key = normalizePeopleSeriesIndexName(tag.title);
-            const itemCount = getPeopleTagItemCount({ ...options, library, tag });
-            const ineligibleSource = library.type === 'show'
-                ? !tvPeopleTagMeetsBreadth(
-                    options.indexByLibraryId,
-                    library.id,
-                    options.family,
-                    tag,
-                    options.minItems
-                )
-                : itemCount === undefined || itemCount === 0;
-            if (!key || ineligibleSource) {
-                continue;
-            }
-            const group = grouped.get(key) ?? {
-                key,
-                title: tag.title,
-                totalCount: 0,
-                hasUnknownCount: false,
-                sources: [],
-            };
-            applyPeopleGroupCount(group, itemCount);
-            group.sources.push(options.createSource(library, tag));
-            grouped.set(key, group);
-        }
-    }
-
-    return sortPeopleTagSourceGroups([...grouped.values()]);
 }
 
 export async function buildCrossLibraryPeopleSourceGroupsCooperatively(
@@ -394,35 +292,6 @@ export async function buildCrossLibraryPeopleSourceGroupsCooperatively(
     return sortPeopleTagSourceGroups([...grouped.values()]);
 }
 
-export function buildPerLibraryPeopleCandidates(options: {
-    indexByLibraryId: ChannelSetupPeopleSeriesIndexByLibraryId | undefined;
-    library: PlexLibrarySection;
-    family: ChannelSetupPeopleFamily;
-    tags: readonly PlexTagDirectoryItem[];
-    minItems: number;
-    categoryKey: (library: PlexLibrarySection, tag: PlexTagDirectoryItem) => string;
-    baseSource: (library: PlexLibrarySection, tag: PlexTagDirectoryItem) => ChannelConfig['contentSource'];
-    recordEligibility: (passesEligibility: boolean) => void;
-}): ChannelSetupPeopleCategoryCandidate[] {
-    const candidates: ChannelSetupPeopleCategoryCandidate[] = [];
-    for (const entry of collectPeopleTagEligibility(options)) {
-        options.recordEligibility(entry.passesEligibility);
-        if (!entry.passesEligibility) {
-            continue;
-        }
-        candidates.push(withOptionalPeopleItemCount({
-            strategy: options.family,
-            categoryKey: options.categoryKey(options.library, entry.tag),
-            categoryLabel: entry.tag.title,
-            baseSource: options.baseSource(options.library, entry.tag),
-            sourceLibraryId: options.library.id,
-            sourceLibraryName: options.library.title,
-            tag: entry.tag,
-        }, entry.itemCount));
-    }
-    return candidates;
-}
-
 export async function buildPerLibraryPeopleCandidatesCooperatively(
     options: {
         indexByLibraryId: ChannelSetupPeopleSeriesIndexByLibraryId | undefined;
@@ -459,114 +328,77 @@ export async function buildPerLibraryPeopleCandidatesCooperatively(
     return candidates;
 }
 
-export function buildCrossLibraryPeopleCandidates(options: {
-    libraries: readonly PlexLibrarySection[];
-    tagsByLibraryId: ReadonlyMap<string, readonly PlexTagDirectoryItem[]>;
-    indexByLibraryId: ChannelSetupPeopleSeriesIndexByLibraryId | undefined;
-    family: ChannelSetupPeopleFamily;
-    minItems: number;
-    createSource: (library: PlexLibrarySection, tag: PlexTagDirectoryItem) => ChannelConfig['contentSource'];
-}): ChannelSetupPeopleCategoryCandidate[] {
-    return buildCrossLibraryPeopleSourceGroups(options).filter((entry) => entry.hasUnknownCount || entry.totalCount >= options.minItems).map((entry) => withOptionalPeopleItemCount({
-            strategy: options.family,
-            categoryKey: entry.key,
-            categoryLabel: entry.title,
-            baseSource: entry.sources.length > 1
-                ? { type: 'mixed', mixMode: 'interleave', sources: entry.sources }
-                : entry.sources[0] ?? { type: 'manual', items: [] },
-        }, entry.totalCount > 0 ? entry.totalCount : undefined));
-}
-
-export function buildPeopleBreadthDiagnostics(options: {
+export async function buildPeopleBreadthDiagnosticsCooperatively(options: {
     libraries: PlexLibrarySection[];
     actorsByLibraryId: ReadonlyMap<string, readonly PlexTagDirectoryItem[]>;
     directorsByLibraryId: ReadonlyMap<string, readonly PlexTagDirectoryItem[]>;
     peopleSeriesIndexByLibraryId?: ChannelSetupPeopleSeriesIndexByLibraryId;
     minItems: number;
-}): ChannelSetupPeopleBreadthDiagnostic[] {
+}, iterationCheckpoint: ChannelSetupPlanningIterationCheckpoint): Promise<ChannelSetupPeopleBreadthDiagnostic[]> {
     const diagnostics: ChannelSetupPeopleBreadthDiagnostic[] = [];
     for (const library of options.libraries) {
-        diagnostics.push(buildPeopleBreadthDiagnostic({
-            library,
-            family: 'actors',
-            tags: options.actorsByLibraryId.get(library.id) ?? [],
-            indexByLibraryId: options.peopleSeriesIndexByLibraryId,
-            minItems: options.minItems,
-        }));
-        diagnostics.push(buildPeopleBreadthDiagnostic({
-            library,
-            family: 'directors',
-            tags: options.directorsByLibraryId.get(library.id) ?? [],
-            indexByLibraryId: options.peopleSeriesIndexByLibraryId,
-            minItems: options.minItems,
-        }));
+        for (const family of ['actors', 'directors'] as const) {
+            diagnostics.push(await buildPeopleBreadthDiagnostic({
+                library, family,
+                tags: (family === 'actors' ? options.actorsByLibraryId : options.directorsByLibraryId).get(library.id) ?? [],
+                indexByLibraryId: options.peopleSeriesIndexByLibraryId,
+                minItems: options.minItems,
+            }, iterationCheckpoint));
+        }
     }
     return diagnostics;
 }
 
-function buildPeopleBreadthDiagnostic(options: {
+async function buildPeopleBreadthDiagnostic(options: {
     library: PlexLibrarySection;
     family: ChannelSetupPeopleFamily;
     tags: readonly PlexTagDirectoryItem[];
     indexByLibraryId: ChannelSetupPeopleSeriesIndexByLibraryId | undefined;
     minItems: number;
-}): ChannelSetupPeopleBreadthDiagnostic {
-    if (options.library.type !== 'show') {
-        const qualified = options.tags.filter((tag) => peopleTagMeetsEligibility({
-            ...options,
-            tag,
-        }));
-        return {
-            libraryId: options.library.id,
-            libraryName: options.library.title,
-            family: options.family,
-            countBasis: 'movie-item-count',
-            distinctSeriesThreshold: TV_PEOPLE_DISTINCT_SERIES_THRESHOLD,
-            rawTagCount: options.tags.length,
-            episodeIndexedPeopleCount: 0,
-            episodeCountQualified: 0,
-            distinctSeriesQualified: qualified.length,
-            rejectedBelowDistinctSeries: 0,
-            missingEpisodeIndexCount: 0,
-            sampleQualified: qualified.slice(0, 5).map((tag) => ({
-                title: tag.title,
-                episodeCount: getPeopleTagItemCount({ ...options, tag }) ?? 0,
-                distinctSeriesCount: 0,
-            })),
-            sampleRejectedBelowDistinctSeries: [],
-        };
-    }
-
+}, iterationCheckpoint: ChannelSetupPlanningIterationCheckpoint): Promise<ChannelSetupPeopleBreadthDiagnostic> {
+    const isShow = options.library.type === 'show';
     const libraryIndex = options.indexByLibraryId?.get(options.library.id);
-    const peopleByName = options.family === 'actors'
-        ? libraryIndex?.actorsByName
-        : libraryIndex?.directorsByName;
-    const indexedPeople = peopleByName ?? new Map<string, ChannelSetupPeopleSeriesIndexEntry>();
-    const indexedTags = options.tags
-        .map((tag) => getPeopleSeriesIndexEntry(options.indexByLibraryId, options.library.id, options.family, tag))
-        .filter((entry): entry is ChannelSetupPeopleSeriesIndexEntry => Boolean(entry));
-    const episodeCountQualified = indexedTags.filter((entry) => entry.episodeCount >= options.minItems);
-    const qualified = episodeCountQualified.filter(
-        (entry) => entry.distinctSeriesCount >= TV_PEOPLE_DISTINCT_SERIES_THRESHOLD
-    );
-    const rejectedBelowDistinctSeries = episodeCountQualified.filter(
-        (entry) => entry.distinctSeriesCount < TV_PEOPLE_DISTINCT_SERIES_THRESHOLD
-    );
-
+    const indexedPeople = options.family === 'actors' ? libraryIndex?.actorsByName : libraryIndex?.directorsByName;
+    const qualified: ChannelSetupPeopleSeriesIndexEntry[] = [];
+    const rejected: ChannelSetupPeopleSeriesIndexEntry[] = [];
+    const movieSamples: ChannelSetupPeopleSample[] = [];
+    let indexedCount = 0;
+    let episodeCountQualified = 0;
+    let movieQualified = 0;
+    for (const tag of options.tags) {
+        if (isShow) {
+            const entry = getPeopleSeriesIndexEntry(options.indexByLibraryId, options.library.id, options.family, tag);
+            if (entry) {
+                indexedCount += 1;
+                if (entry.episodeCount >= options.minItems) {
+                    episodeCountQualified += 1;
+                    (entry.distinctSeriesCount >= TV_PEOPLE_DISTINCT_SERIES_THRESHOLD ? qualified : rejected).push(entry);
+                }
+            }
+        } else if (peopleTagMeetsEligibility({ ...options, tag })) {
+            movieQualified += 1;
+            if (movieSamples.length < 5) {
+                movieSamples.push({ title: tag.title, episodeCount: getPeopleTagItemCount({ ...options, tag }) ?? 0,
+                    distinctSeriesCount: 0 });
+            }
+        }
+        const pause = iterationCheckpoint.afterIteration();
+        if (pause) await pause;
+    }
     return {
         libraryId: options.library.id,
         libraryName: options.library.title,
         family: options.family,
-        countBasis: 'tv-episode-count-plus-distinct-series',
+        countBasis: isShow ? 'tv-episode-count-plus-distinct-series' : 'movie-item-count',
         distinctSeriesThreshold: TV_PEOPLE_DISTINCT_SERIES_THRESHOLD,
         rawTagCount: options.tags.length,
-        episodeIndexedPeopleCount: indexedPeople.size,
-        episodeCountQualified: episodeCountQualified.length,
-        distinctSeriesQualified: qualified.length,
-        rejectedBelowDistinctSeries: rejectedBelowDistinctSeries.length,
-        missingEpisodeIndexCount: options.tags.length - indexedTags.length,
-        sampleQualified: toPeopleSamples(qualified),
-        sampleRejectedBelowDistinctSeries: toPeopleSamples(rejectedBelowDistinctSeries),
+        episodeIndexedPeopleCount: isShow ? indexedPeople?.size ?? 0 : 0,
+        episodeCountQualified,
+        distinctSeriesQualified: isShow ? qualified.length : movieQualified,
+        rejectedBelowDistinctSeries: rejected.length,
+        missingEpisodeIndexCount: isShow ? options.tags.length - indexedCount : 0,
+        sampleQualified: isShow ? toPeopleSamples(qualified) : movieSamples,
+        sampleRejectedBelowDistinctSeries: toPeopleSamples(rejected),
     };
 }
 
@@ -641,20 +473,6 @@ function sortPeopleTagSourceGroups(
         if (titleDiff !== 0) return titleDiff;
         return a.key.localeCompare(b.key);
     });
-}
-
-function freezeEntryMap(
-    source: Map<string, MutablePeopleEntry>
-): ReadonlyMap<string, ChannelSetupPeopleSeriesIndexEntry> {
-    const result = new Map<string, ChannelSetupPeopleSeriesIndexEntry>();
-    for (const [name, entry] of source.entries()) {
-        result.set(name, Object.freeze({
-            title: entry.title,
-            episodeCount: entry.itemCount,
-            distinctSeriesCount: entry.seriesKeys?.size ?? 0,
-        }));
-    }
-    return result;
 }
 
 async function freezeEntryMapCooperatively(

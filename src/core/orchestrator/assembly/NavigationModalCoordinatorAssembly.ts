@@ -31,11 +31,7 @@ import type { ChannelTransitionCoordinator } from '../../../modules/ui/channel-t
 import { secondsToMilliseconds } from '../../../config/timing';
 import type { ToastInput } from '../../../shared/toast';
 import { normalizeSeekIncrementSeconds } from '../../../modules/player';
-import type {
-    OrchestratorCoordinatorAssemblyInput,
-    OrchestratorMiniGuideCoordinatorBuilderInput,
-    OrchestratorNavigationCoordinatorBuilderInput,
-} from './OrchestratorCoordinatorContracts';
+import type { OrchestratorCoordinatorAssemblyInput } from './OrchestratorCoordinatorContracts';
 
 type NavigationCoordinatorBuilderDeps = {
     epgCoordinator: EPGCoordinator;
@@ -45,135 +41,82 @@ type NavigationCoordinatorBuilderDeps = {
     channelTransitionCoordinator: ChannelTransitionCoordinator;
 };
 
-function getNavigationSeekIncrementMs(input: OrchestratorNavigationCoordinatorBuilderInput): number {
-    return secondsToMilliseconds(normalizeSeekIncrementSeconds(input.config?.playerConfig?.seekIncrementSec));
+function getNavigationSeekIncrementMs(config: OrchestratorCoordinatorAssemblyInput['config']): number {
+    return secondsToMilliseconds(normalizeSeekIncrementSeconds(config?.playerConfig?.seekIncrementSec));
 }
 
-function getNavigationChannelOverlayHideDelay(input: OrchestratorNavigationCoordinatorBuilderInput): number {
-    const configuredDelay = input.config?.channelNumberOverlayConfig?.completeHideDelayMs;
+function getNavigationChannelOverlayHideDelay(config: OrchestratorCoordinatorAssemblyInput['config']): number {
+    const configuredDelay = config?.channelNumberOverlayConfig?.completeHideDelayMs;
     return typeof configuredDelay === 'number' && Number.isFinite(configuredDelay) && configuredDelay >= 0
         ? Math.floor(configuredDelay)
         : 650;
 }
 
 function handleNavigationChannelInputUpdate(
-    input: OrchestratorNavigationCoordinatorBuilderInput,
+    channelNumberOverlay: OrchestratorCoordinatorAssemblyInput['overlays']['channelNumberOverlay'],
+    config: OrchestratorCoordinatorAssemblyInput['config'],
     payload: { digits: string; isComplete: boolean }
 ): void {
     if (payload.digits) {
-        input.overlays.channelNumberOverlay.showDigits(payload.digits, CHANNEL_INPUT_CONFIG.MAX_DIGITS);
+        channelNumberOverlay.showDigits(payload.digits, CHANNEL_INPUT_CONFIG.MAX_DIGITS);
     }
     if (payload.isComplete) {
-        input.overlays.channelNumberOverlay.scheduleHide(getNavigationChannelOverlayHideDelay(input));
+        channelNumberOverlay.scheduleHide(getNavigationChannelOverlayHideDelay(config));
     }
 }
 
 function notifyNavigationToast(
-    input: Pick<OrchestratorCoordinatorAssemblyInput, 'nowPlaying'>,
+    nowPlaying: OrchestratorCoordinatorAssemblyInput['nowPlaying'],
     toast: ToastInput
 ): void {
-    const handler = input.nowPlaying.handler();
+    const handler = nowPlaying.handler();
     if (!handler) {
         return;
     }
     handler(toast);
 }
 
-export function buildNavigationCoordinatorInput(
-    input: OrchestratorCoordinatorAssemblyInput
-): OrchestratorNavigationCoordinatorBuilderInput {
-    return {
-        config: input.config,
-        modules: {
-            navigation: input.modules.navigation,
-            epg: input.modules.epg,
-            plexAuth: input.modules.plexAuth,
-            videoPlayer: input.modules.videoPlayer,
-        },
-        overlays: {
-            playerOsd: input.overlays.playerOsd,
-            miniGuide: input.overlays.miniGuide,
-            channelNumberOverlay: input.overlays.channelNumberOverlay,
-        },
-        stores: {
-            developerSettingsStore: input.stores.developerSettingsStore,
-            profileSessionStore: input.stores.profileSessionStore,
-        },
-        diagnostics: {
-            reportRecoverableAsyncFailure: input.diagnostics.reportRecoverableAsyncFailure,
-            appendIssueDiagnostic: input.diagnostics.appendIssueDiagnostic,
-        },
-        playback: {
-            stopPlayback: input.playback.stopPlayback,
-            setPlaybackIntent: input.playback.setPlaybackIntent,
-            setPlaybackRouteBlocking: input.playback.setPlaybackRouteBlocking,
-        },
-        schedule: {
-            setLastChannelChangeSource: input.schedule.setLastChannelChangeSource,
-        },
-        actions: {
-            switchToNextChannel: input.actions.switchToNextChannel,
-            switchToPreviousChannel: input.actions.switchToPreviousChannel,
-            switchToChannelByNumberWithOutcome: input.actions.switchToChannelByNumberWithOutcome,
-            toggleEPG: input.actions.toggleEPG,
-        },
-        nowPlaying: input.nowPlaying,
-    };
-}
-
-export function buildMiniGuideCoordinatorInput(
-    input: OrchestratorCoordinatorAssemblyInput
-): OrchestratorMiniGuideCoordinatorBuilderInput {
-    return {
-        config: input.config,
-        modules: {
-            channelManager: input.modules.channelManager,
-            scheduler: input.modules.scheduler,
-        },
-        playback: {
-            getWatchingChannelId: input.playback.getWatchingChannelId,
-        },
-        overlays: {
-            miniGuide: input.overlays.miniGuide,
-        },
-        schedule: {
-            buildDailyScheduleConfig: input.schedule.buildDailyScheduleConfig,
-        },
-        actions: {
-            switchToChannel: input.actions.switchToChannel,
-            toggleEPG: input.actions.toggleEPG,
-        },
-        nowPlaying: input.nowPlaying,
-    };
-}
-
 export function buildMiniGuideCoordinator(
-    input: OrchestratorMiniGuideCoordinatorBuilderInput
+    input: OrchestratorCoordinatorAssemblyInput
 ): MiniGuideCoordinator {
+    const {
+        overlays: { miniGuide },
+        modules: { channelManager, scheduler },
+        playback: { getWatchingChannelId },
+        schedule: { buildDailyScheduleConfig },
+        actions: { switchToChannel, toggleEPG },
+        nowPlaying,
+    } = input;
     return new MiniGuideCoordinator({
-        getOverlay: (): IMiniGuideOverlay | null => input.overlays.miniGuide,
-        getChannelManager: (): IChannelManager | null => input.modules.channelManager,
-        getScheduler: (): IChannelScheduler | null => input.modules.scheduler,
-        getWatchingChannelId: input.playback.getWatchingChannelId,
+        getOverlay: (): IMiniGuideOverlay | null => miniGuide,
+        getChannelManager: (): IChannelManager | null => channelManager,
+        getScheduler: (): IChannelScheduler | null => scheduler,
+        getWatchingChannelId,
         buildDailyScheduleConfig: (
             channel: ChannelConfig,
             items: ResolvedChannelContent['items'],
             referenceTimeMs: number
-        ): ScheduleConfig => input.schedule.buildDailyScheduleConfig(channel, items, referenceTimeMs),
-        switchToChannel: (channelId: string): Promise<void> => input.actions.switchToChannel(channelId),
-        openFullGuide: input.actions.toggleEPG,
-        notifyToast: (toast: ToastInput): void => notifyNavigationToast(input, toast),
+        ): ScheduleConfig => buildDailyScheduleConfig(channel, items, referenceTimeMs),
+        switchToChannel: (channelId: string): Promise<void> => switchToChannel(channelId),
+        openFullGuide: toggleEPG,
+        notifyToast: (toast: ToastInput): void => notifyNavigationToast(nowPlaying, toast),
     });
 }
 
 function buildNavigationPlaybackConfig(
-    input: OrchestratorNavigationCoordinatorBuilderInput,
-    deps: NavigationCoordinatorBuilderDeps
+    input: OrchestratorCoordinatorAssemblyInput,
+    playerOsdCoordinator: PlayerOsdCoordinator
 ): NavigationPlaybackPort {
+    const {
+        modules: { videoPlayer, plexAuth },
+        playback: { setPlaybackIntent, setPlaybackRouteBlocking },
+        overlays: { playerOsd },
+        config,
+    } = input;
     const runPlayerCommand = (
-        command: (player: NonNullable<typeof input.modules.videoPlayer>) => Promise<void>
+        command: (player: NonNullable<typeof videoPlayer>) => Promise<void>
     ): Promise<void> | null => {
-        const player = input.modules.videoPlayer;
+        const player = videoPlayer;
         if (!player) {
             return null;
         }
@@ -185,81 +128,85 @@ function buildNavigationPlaybackConfig(
     };
 
     return {
-        isAuthenticatedForServerSelection: (): boolean => input.modules.plexAuth?.isAuthenticated() ?? false,
+        isAuthenticatedForServerSelection: (): boolean => plexAuth?.isAuthenticated() ?? false,
         playFromRemote: (): Promise<void> | null => {
-            if (!input.playback.setPlaybackIntent('playing')) {
+            if (!setPlaybackIntent('playing')) {
                 return Promise.reject(new Error('Select a channel in Guide to start playback.'));
             }
             return Promise.resolve();
         },
         pauseFromRemote: (): boolean => {
-            input.playback.setPlaybackIntent('paused');
+            setPlaybackIntent('paused');
             return true;
         },
         seekFromRemote: (deltaMs: number): Promise<void> | null =>
             runPlayerCommand((player) => player.seekRelative(deltaMs)),
         pauseForScreenChange: (): boolean => {
-            input.playback.setPlaybackRouteBlocking(true);
+            setPlaybackRouteBlocking(true);
             return true;
         },
         resumeForScreenChange: (): Promise<void> | null => {
-            input.playback.setPlaybackRouteBlocking(false);
+            setPlaybackRouteBlocking(false);
             return null;
         },
         stopPlayback: (): void => {
-            input.playback.setPlaybackIntent('stopped');
+            setPlaybackIntent('stopped');
         },
-        getSeekIncrementMs: (): number => getNavigationSeekIncrementMs(input),
-        isPlayerOsdVisible: (): boolean => input.overlays.playerOsd?.isVisible() ?? false,
+        getSeekIncrementMs: (): number => getNavigationSeekIncrementMs(config),
+        isPlayerOsdVisible: (): boolean => playerOsd?.isVisible() ?? false,
         isPlayerTransportContext: (): boolean => {
-            const presentation = deps.playerOsdCoordinator.getPresentationState();
+            const presentation = playerOsdCoordinator.getPresentationState();
             return presentation === 'hidden' || presentation === 'compact' || presentation === 'expanded';
         },
         requestPlayerOsdIntent: (intent: NavigationPlayerOsdIntent): boolean => {
             if (intent.type === 'poke') {
-                deps.playerOsdCoordinator.poke(intent.reason);
+                playerOsdCoordinator.poke(intent.reason);
                 return true;
             }
             if (intent.type === 'reveal') {
-                deps.playerOsdCoordinator.revealCompact();
+                playerOsdCoordinator.revealCompact();
                 return true;
             }
-            if (intent.type === 'down') return deps.playerOsdCoordinator.handleDown();
+            if (intent.type === 'down') return playerOsdCoordinator.handleDown();
             if (intent.type === 'toggleExpanded') {
-                deps.playerOsdCoordinator.toggleExpanded();
+                playerOsdCoordinator.toggleExpanded();
                 return true;
             }
-            if (intent.type === 'back') return deps.playerOsdCoordinator.handleBack();
-            deps.playerOsdCoordinator.hide();
+            if (intent.type === 'back') return playerOsdCoordinator.handleBack();
+            playerOsdCoordinator.hide();
             return true;
         },
     };
 }
 
 function buildNavigationMiniGuideConfig(
-    input: OrchestratorNavigationCoordinatorBuilderInput,
-    deps: NavigationCoordinatorBuilderDeps
+    input: OrchestratorCoordinatorAssemblyInput,
+    miniGuideCoordinator: MiniGuideCoordinator
 ): NavigationMiniGuidePort {
+    const {
+        overlays: { miniGuide },
+        schedule: { setLastChannelChangeSource },
+    } = input;
     return {
-        isVisible: (): boolean => input.overlays.miniGuide?.isVisible() ?? false,
+        isVisible: (): boolean => miniGuide?.isVisible() ?? false,
         requestMiniGuideIntent: (intent: NavigationMiniGuideIntent): boolean => {
             if (intent.type === 'show') {
-                deps.miniGuideCoordinator.show();
+                miniGuideCoordinator.show();
                 return true;
             }
             if (intent.type === 'hide') {
-                deps.miniGuideCoordinator.hide();
+                miniGuideCoordinator.hide();
                 return true;
             }
             if (intent.type === 'navigate') {
-                return deps.miniGuideCoordinator.handleNavigation(intent.direction);
+                return miniGuideCoordinator.handleNavigation(intent.direction);
             }
             if (intent.type === 'page') {
-                return deps.miniGuideCoordinator.handlePage(intent.direction);
+                return miniGuideCoordinator.handlePage(intent.direction);
             }
             if (intent.type === 'select') {
-                input.schedule.setLastChannelChangeSource('remote');
-                deps.miniGuideCoordinator.handleSelect();
+                setLastChannelChangeSource('remote');
+                miniGuideCoordinator.handleSelect();
                 return true;
             }
             return false;
@@ -268,76 +215,94 @@ function buildNavigationMiniGuideConfig(
 }
 
 function buildNavigationChannelSwitchingConfig(
-    input: OrchestratorNavigationCoordinatorBuilderInput,
-    deps: NavigationCoordinatorBuilderDeps
+    input: OrchestratorCoordinatorAssemblyInput,
+    epgCoordinator: EPGCoordinator
 ): NavigationChannelSwitchingPort {
+    const {
+        config,
+        overlays: { channelNumberOverlay },
+        schedule: { setLastChannelChangeSource },
+        actions: {
+            switchToNextChannel,
+            switchToPreviousChannel,
+            switchToChannelByNumberWithOutcome,
+            toggleEPG,
+        },
+    } = input;
     return {
         setLastChannelChangeSourceRemote: (): void => {
-            input.schedule.setLastChannelChangeSource('remote');
+            setLastChannelChangeSource('remote');
         },
         setLastChannelChangeSourceNumber: (): void => {
-            input.schedule.setLastChannelChangeSource('number');
+            setLastChannelChangeSource('number');
         },
-        switchToNextChannel: (): void => input.actions.switchToNextChannel(),
-        switchToPreviousChannel: (): void => input.actions.switchToPreviousChannel(),
+        switchToNextChannel: (): void => switchToNextChannel(),
+        switchToPreviousChannel: (): void => switchToPreviousChannel(),
         switchToChannelByNumber: (n: number): Promise<NavigationChannelSwitchOutcome> =>
-            input.actions.switchToChannelByNumberWithOutcome(n),
+            switchToChannelByNumberWithOutcome(n),
         focusEpgOnCurrentChannel: (): void => {
-            deps.epgCoordinator.focusEpgOnCurrentChannel();
+            epgCoordinator.focusEpgOnCurrentChannel();
         },
-        toggleEpg: (): void => input.actions.toggleEPG(),
+        toggleEpg: (): void => toggleEPG(),
         onChannelInputUpdate: (payload: { digits: string; isComplete: boolean }): void => {
-            handleNavigationChannelInputUpdate(input, payload);
+            handleNavigationChannelInputUpdate(channelNumberOverlay, config, payload);
         },
     };
 }
 
 function buildNavigationUiGuardsConfig(
-    deps: NavigationCoordinatorBuilderDeps
+    { channelSetup, channelTransitionCoordinator }: NavigationCoordinatorBuilderDeps
 ): NavigationUiGuardsPort {
     return {
-        shouldRunChannelSetup: (): boolean => deps.channelSetup.shouldRunChannelSetup(),
+        shouldRunChannelSetup: (): boolean => channelSetup.shouldRunChannelSetup(),
         hideChannelTransition: (): void => {
-            deps.channelTransitionCoordinator.hide();
+            channelTransitionCoordinator.hide();
         },
     };
 }
 
 export function buildNavigationCoordinator(
-    input: OrchestratorNavigationCoordinatorBuilderInput,
+    input: OrchestratorCoordinatorAssemblyInput,
     deps: NavigationCoordinatorBuilderDeps
 ): NavigationCoordinator {
-    const playback = buildNavigationPlaybackConfig(input, deps);
-    const miniGuide = buildNavigationMiniGuideConfig(input, deps);
-    const channelSwitching = buildNavigationChannelSwitchingConfig(input, deps);
+    const {
+        modules: { navigation, epg },
+        diagnostics: { reportRecoverableAsyncFailure, appendIssueDiagnostic },
+        stores: { developerSettingsStore, profileSessionStore },
+        nowPlaying,
+    } = input;
+    const playback = buildNavigationPlaybackConfig(input, deps.playerOsdCoordinator);
+    const miniGuide = buildNavigationMiniGuideConfig(input, deps.miniGuideCoordinator);
+    const channelSwitching = buildNavigationChannelSwitchingConfig(input, deps.epgCoordinator);
     const uiGuards = buildNavigationUiGuardsConfig(deps);
-    const closeEpg = (): void => deps.epgCoordinator.closeEPG();
+    const { epgCoordinator, miniGuideCoordinator } = deps;
+    const closeEpg = (): void => epgCoordinator.closeEPG();
     const events = {
-        navigation: input.modules.navigation,
+        navigation,
         miniGuide,
         channelSwitching,
-        reportRecoverableAsyncFailure: input.diagnostics.reportRecoverableAsyncFailure,
+        reportRecoverableAsyncFailure,
         reportToast: (toast: ToastInput): void => {
-            notifyNavigationToast(input, toast);
+            notifyNavigationToast(nowPlaying, toast);
         },
         readDebugLoggingEnabled: (): boolean =>
-            input.stores.developerSettingsStore.readDebugLoggingEnabledAndClean(false),
+            developerSettingsStore.readDebugLoggingEnabledAndClean(false),
         logDebug: (event: string, payload: Record<string, unknown>): void => {
-            input.diagnostics.appendIssueDiagnostic('navigation', event, payload);
+            appendIssueDiagnostic('navigation', event, payload);
         },
     };
     const runtime = createNavigationCoordinatorRuntimeServices(events);
     const repeats = new NavigationRepeatHandler({
-        navigation: input.modules.navigation,
-        epg: input.modules.epg,
+        navigation,
+        epg,
         miniGuide,
     });
     const handlers: NavigationCoordinatorHandlers = {
         repeats,
         keyModeRouter: new NavigationKeyModeRouter(
             {
-                navigation: input.modules.navigation,
-                epg: input.modules.epg,
+                navigation,
+                epg,
                 closeEpg,
                 playback,
                 miniGuide,
@@ -350,15 +315,15 @@ export function buildNavigationCoordinator(
         ),
         screenEffects: new NavigationScreenEffectsHandler(
             {
-                navigation: input.modules.navigation,
-                epg: input.modules.epg,
+                navigation,
+                epg,
                 closeEpg,
                 playback,
                 miniGuide,
                 channelSwitching,
                 uiGuards,
                 readKeepPlayingInSettings: (): boolean =>
-                    input.stores.profileSessionStore.readKeepPlayingInSettingsAndClean(false),
+                    profileSessionStore.readKeepPlayingInSettingsAndClean(false),
             },
             repeats,
             runtime.fireAndReport
@@ -370,7 +335,7 @@ export function buildNavigationCoordinator(
             repeats
         ),
         channelNumber: new NavigationChannelNumberHandler({
-            epg: input.modules.epg,
+            epg,
             channelSwitching,
         }),
     };
@@ -380,9 +345,9 @@ export function buildNavigationCoordinator(
         handlers,
         guideMiniGuide: {
             hideForGuideToggle: (): void => {
-                deps.miniGuideCoordinator.hide();
+                miniGuideCoordinator.hide();
             },
-            isGuideVisible: (): boolean => input.modules.epg.isVisible(),
+            isGuideVisible: (): boolean => epg.isVisible(),
         },
         runtime,
     });

@@ -2,11 +2,8 @@
  * @jest-environment jsdom
  */
 
-import { AppErrorCode } from '../../../../types/app-errors';
 import type { EventEmitter } from '../../../../utils/EventEmitter';
-import { SYNTHETIC_MEDIA_ERROR_CODE_KEY } from '../../core/constants';
-import { RetryManager } from '../../recovery/RetryManager';
-import type { PlaybackError, PlayerEventMap, StreamDescriptor, VideoPlayerInternalState } from '../../core/types';
+import type { PlayerEventMap, StreamDescriptor, VideoPlayerInternalState } from '../../core/types';
 import { VideoPlayerEvents } from '../../core/VideoPlayerEvents';
 
 const createState = (): VideoPlayerInternalState => ({
@@ -56,8 +53,8 @@ const createFixture = (): {
         updateStatus: jest.Mock;
         getState: jest.Mock;
         setState: jest.Mock;
+        onMediaError: jest.Mock;
     };
-    retryManager: RetryManager;
     state: VideoPlayerInternalState;
 } => {
     const events = new VideoPlayerEvents();
@@ -70,16 +67,14 @@ const createFixture = (): {
             state.status = status;
         }),
         getState: jest.fn(() => state),
+        onMediaError: jest.fn(),
         setState: jest.fn((update: Partial<VideoPlayerInternalState>) => {
             Object.assign(state, update);
         }),
     };
-    const retryManager = {
-        handleMediaError: jest.fn(),
-    } as unknown as RetryManager;
-
-    events.attach(video, emitter, callbacks, retryManager);
-    return { events, video, emitter, callbacks, retryManager, state };
+    video.load = jest.fn();
+    events.attach(video, emitter, callbacks);
+    return { events, video, emitter, callbacks, state };
 };
 
 describe('VideoPlayerEvents', () => {
@@ -109,52 +104,52 @@ describe('VideoPlayerEvents', () => {
             updateStatus: jest.fn(),
             getState: jest.fn(() => state),
             setState: jest.fn(),
+            onMediaError: jest.fn(),
         };
-        const retryManager = { handleMediaError: jest.fn() } as unknown as RetryManager;
 
-        events.attach(video, emitter, callbacks, retryManager);
+        events.attach(video, emitter, callbacks);
         expect(addEventListenerSpy).toHaveBeenCalledWith('canplay', expect.any(Function));
 
         events.detach();
         expect(removeEventListenerSpy).toHaveBeenCalledWith('canplay', expect.any(Function));
     });
 
-    it('waitForCanPlay resolves immediately when readyState is sufficient', async () => {
+    it('loadAndWaitForCanPlay resolves immediately when readyState is sufficient', async () => {
         const { events, video } = createFixture();
         Object.defineProperty(video, 'readyState', { configurable: true, value: 4 });
 
-        await expect(events.waitForCanPlay()).resolves.toBeUndefined();
+        await expect(events.loadAndWaitForCanPlay(new AbortController().signal)).resolves.toBeUndefined();
     });
 
-    it('waitForCanPlay resolves on canplay', async () => {
+    it('loadAndWaitForCanPlay resolves on canplay', async () => {
         jest.useFakeTimers();
 
         const { events, video } = createFixture();
         Object.defineProperty(video, 'readyState', { configurable: true, value: 1 });
 
-        const resolvePromise = events.waitForCanPlay(500);
+        const resolvePromise = events.loadAndWaitForCanPlay(new AbortController().signal, 500);
         video.dispatchEvent(new Event('canplay'));
         await expect(resolvePromise).resolves.toBeUndefined();
     });
 
-    it('waitForCanPlay rejects on timeout', async () => {
+    it('loadAndWaitForCanPlay rejects on timeout', async () => {
         jest.useFakeTimers();
 
         const { events, video } = createFixture();
         Object.defineProperty(video, 'readyState', { configurable: true, value: 1 });
 
-        const timeoutPromise = events.waitForCanPlay(10);
+        const timeoutPromise = events.loadAndWaitForCanPlay(new AbortController().signal, 10);
         jest.advanceTimersByTime(11);
         await expect(timeoutPromise).rejects.toThrow('Timeout waiting for media to be ready');
     });
 
-    it('waitForCanPlay rejects when not attached and on media error', async () => {
+    it('loadAndWaitForCanPlay rejects when not attached and on media error', async () => {
         const detachedEvents = new VideoPlayerEvents();
-        await expect(detachedEvents.waitForCanPlay()).rejects.toThrow('Video element not available');
+        await expect(detachedEvents.loadAndWaitForCanPlay(new AbortController().signal)).rejects.toThrow('Video element not available');
 
         const { events, video } = createFixture();
         Object.defineProperty(video, 'readyState', { configurable: true, value: 0 });
-        const waitPromise = events.waitForCanPlay(1000);
+        const waitPromise = events.loadAndWaitForCanPlay(new AbortController().signal, 1000);
         video.dispatchEvent(new Event('error'));
         await expect(waitPromise).rejects.toThrow('Error loading media');
     });
@@ -306,59 +301,28 @@ describe('VideoPlayerEvents', () => {
         expect(emitter.emit).toHaveBeenCalledWith('ended', undefined);
     });
 
-    it('handles recoverable and unrecoverable media errors', () => {
-        const { video, emitter, callbacks, retryManager } = createFixture();
-        const recoverableError: PlaybackError = {
-            code: AppErrorCode.NETWORK_TIMEOUT,
-            message: 'retrying',
-            recoverable: true,
-            retryCount: 1,
-        };
-        const terminalError: PlaybackError = {
-            code: AppErrorCode.UNKNOWN,
-            message: 'fatal',
-            recoverable: false,
-            retryCount: 3,
-        };
-
-        (retryManager.handleMediaError as jest.Mock).mockReturnValueOnce(recoverableError);
-        (video as unknown as Record<string, number>)[SYNTHETIC_MEDIA_ERROR_CODE_KEY] = 2;
+    it('forwards a native media error code when available', () => {
+        const { video, callbacks } = createFixture();
         video.dispatchEvent(new Event('error'));
-        expect(callbacks.updateStatus).toHaveBeenCalledWith('buffering');
-        expect(emitter.emit).not.toHaveBeenCalledWith('error', recoverableError);
+        expect(callbacks.onMediaError).not.toHaveBeenCalled();
 
-        (retryManager.handleMediaError as jest.Mock).mockReturnValueOnce(terminalError);
         Object.defineProperty(video, 'error', { configurable: true, value: { code: 3 } });
         video.dispatchEvent(new Event('error'));
-        expect(callbacks.setState).toHaveBeenCalledWith({ errorInfo: terminalError });
-        expect(callbacks.updateStatus).toHaveBeenCalledWith('error');
-        expect(emitter.emit).toHaveBeenCalledWith('error', terminalError);
+        expect(callbacks.onMediaError).toHaveBeenCalledWith(3);
     });
 
-    it('ignores media errors when retry manager or media code is unavailable', () => {
-        const eventsWithoutRetry = new VideoPlayerEvents();
-        attachedEvents.push(eventsWithoutRetry);
-        const videoWithoutRetry = document.createElement('video');
-        const emitter = { emit: jest.fn() } as unknown as EventEmitter<PlayerEventMap>;
-        const state = createState();
-        const callbacks = {
-            updateStatus: jest.fn((status: VideoPlayerInternalState['status']) => {
-                state.status = status;
-            }),
-            getState: jest.fn(() => state),
-            setState: jest.fn((update: Partial<VideoPlayerInternalState>) => {
-                Object.assign(state, update);
-            }),
-        };
+    it('removes readiness listeners and its timeout on abort', async () => {
+        jest.useFakeTimers();
+        const { events, video } = createFixture();
+        const removeListener = jest.spyOn(video, 'removeEventListener');
+        const controller = new AbortController();
+        const readiness = events.loadAndWaitForCanPlay(controller.signal);
+        controller.abort();
 
-        eventsWithoutRetry.attach(videoWithoutRetry, emitter, callbacks, null as unknown as RetryManager);
-        Object.defineProperty(videoWithoutRetry, 'error', { configurable: true, value: { code: 4 } });
-        videoWithoutRetry.dispatchEvent(new Event('error'));
-        expect(callbacks.updateStatus).not.toHaveBeenCalledWith('error');
-
-        const { video, retryManager } = createFixture();
-        video.dispatchEvent(new Event('error'));
-        expect(retryManager.handleMediaError).not.toHaveBeenCalled();
+        await expect(readiness).rejects.toMatchObject({ name: 'AbortError' });
+        expect(removeListener).toHaveBeenCalledWith('canplay', expect.any(Function));
+        expect(removeListener).toHaveBeenCalledWith('error', expect.any(Function));
+        expect(jest.getTimerCount()).toBe(0);
     });
 
     it('emits time, buffer, and mediaLoaded updates', () => {
@@ -441,64 +405,5 @@ describe('VideoPlayerEvents', () => {
 
         expect(callbacks.setState).toHaveBeenCalledWith({ durationMs: 0 });
         expect(emitter.emit).not.toHaveBeenCalledWith('mediaLoaded', expect.anything());
-    });
-});
-
-describe('RetryManager retry listener teardown', () => {
-    afterEach(() => {
-        jest.useRealTimers();
-    });
-
-    const createRetryFixture = (): {
-        retryManager: RetryManager;
-        video: HTMLVideoElement;
-        playSpy: jest.Mock;
-        currentTimeSetter: jest.Mock;
-        dispatchEventSpy: jest.SpyInstance;
-    } => {
-        jest.useFakeTimers();
-        const video = document.createElement('video');
-        const playSpy = jest.fn().mockResolvedValue(undefined);
-        const currentTimeSetter = jest.fn();
-        let currentTime = 42;
-
-        video.load = jest.fn();
-        video.play = playSpy;
-        Object.defineProperty(video, 'currentTime', {
-            get: () => currentTime,
-            set: (value: number) => {
-                currentTime = value;
-                currentTimeSetter(value);
-            },
-            configurable: true,
-        });
-
-        const dispatchEventSpy = jest.spyOn(video, 'dispatchEvent');
-        const retryManager = new RetryManager();
-        retryManager.initialize(video, 3, 10);
-        retryManager.setDescriptor(createRetryDescriptor());
-        retryManager.handleMediaError(2);
-        jest.advanceTimersByTime(10);
-
-        return { retryManager, video, playSpy, currentTimeSetter, dispatchEventSpy };
-    };
-
-    it('removes active retry metadata listeners on clear', () => {
-        const { retryManager, video, playSpy, currentTimeSetter } = createRetryFixture();
-
-        retryManager.clear();
-        video.dispatchEvent(new Event('loadedmetadata'));
-
-        expect(currentTimeSetter).not.toHaveBeenCalled();
-        expect(playSpy).not.toHaveBeenCalled();
-    });
-
-    it('cancels active retry timeout synthetic errors on destroy', () => {
-        const { retryManager, dispatchEventSpy } = createRetryFixture();
-
-        retryManager.destroy();
-        jest.advanceTimersByTime(10_000);
-
-        expect(dispatchEventSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
     });
 });

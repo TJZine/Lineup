@@ -1,9 +1,6 @@
 import type { EPGConfig } from '../../../modules/ui/epg/types';
 import type { EpgVisibleRange } from '../../../modules/ui/epg/types';
-import type {
-    OrchestratorCoordinatorAssemblyInput,
-    OrchestratorNavigationCoordinatorBuilderInput,
-} from '../assembly/OrchestratorCoordinatorContracts';
+import type { OrchestratorCoordinatorAssemblyInput } from '../assembly/OrchestratorCoordinatorContracts';
 
 const recordStoreInstance = {
     kind: 'record-store',
@@ -186,7 +183,7 @@ describe('OrchestratorCoordinatorFeatureAssembly', () => {
         const input = createInput();
         input.config = null;
 
-        bindEpgVisibleRangeChange(input, {
+        bindEpgVisibleRangeChange(input.config, {
             handleVisibleRangeChange: jest.fn(),
         } as never);
 
@@ -213,7 +210,7 @@ describe('OrchestratorCoordinatorFeatureAssembly', () => {
         } as unknown as NonNullable<OrchestratorCoordinatorAssemblyInput['config']>;
         input.config = config;
 
-        bindEpgVisibleRangeChange(input, {
+        bindEpgVisibleRangeChange(input.config, {
             handleVisibleRangeChange,
         } as never);
 
@@ -365,59 +362,14 @@ describe('OrchestratorCoordinatorFeatureAssembly', () => {
         const reportRecoverableAsyncFailure = jest.fn();
         const appendIssueDiagnostic = jest.fn();
         const reportToast = jest.fn();
-        const input: OrchestratorNavigationCoordinatorBuilderInput = {
-            config: {
-                playerConfig: {
-                    seekIncrementSec: 15,
-                },
-                channelNumberOverlayConfig: {
-                    completeHideDelayMs: 900,
-                },
-            } as OrchestratorCoordinatorAssemblyInput['config'],
-            modules: {
-                navigation: { kind: 'navigation' },
-                epg: { kind: 'epg' },
-                plexAuth: { kind: 'plex-auth' },
-                videoPlayer: { kind: 'video-player' },
-            } as unknown as OrchestratorNavigationCoordinatorBuilderInput['modules'],
-            overlays: {
-                playerOsd: { kind: 'player-osd' },
-                miniGuide: { kind: 'mini-guide' },
-                channelNumberOverlay: {
-                    showDigits: jest.fn(),
-                    scheduleHide: jest.fn(),
-                },
-            } as unknown as OrchestratorNavigationCoordinatorBuilderInput['overlays'],
-            stores: {
-                developerSettingsStore: {
-                    readDebugLoggingEnabledAndClean: jest.fn(() => true),
-                },
-                profileSessionStore: {
-                    readKeepPlayingInSettingsAndClean: jest.fn(() => false),
-                },
-            } as unknown as OrchestratorNavigationCoordinatorBuilderInput['stores'],
-            diagnostics: {
-                reportRecoverableAsyncFailure,
-                appendIssueDiagnostic,
-            },
-            playback: {
-                stopPlayback: jest.fn(),
-                setPlaybackIntent: jest.fn(() => true),
-                setPlaybackRouteBlocking: jest.fn(),
-            },
-            schedule: {
-                setLastChannelChangeSource: jest.fn(),
-            },
-            actions: {
-                switchToNextChannel: jest.fn(),
-                switchToPreviousChannel: jest.fn(),
-                switchToChannelByNumberWithOutcome: jest.fn(),
-                toggleEPG: jest.fn(),
-                },
-            nowPlaying: {
-                handler: jest.fn(() => reportToast),
-            },
-        };
+        const input = createInput();
+        input.config = {
+            playerConfig: { seekIncrementSec: 15 },
+            channelNumberOverlayConfig: { completeHideDelayMs: 900 },
+        } as OrchestratorCoordinatorAssemblyInput['config'];
+        input.diagnostics = { reportRecoverableAsyncFailure, appendIssueDiagnostic };
+        input.nowPlaying.handler = jest.fn(() => reportToast);
+        input.stores.developerSettingsStore.readDebugLoggingEnabledAndClean = jest.fn(() => true);
         const deps = {
             epgCoordinator: {
                 focusEpgOnCurrentChannel: jest.fn(),
@@ -478,56 +430,10 @@ describe('OrchestratorCoordinatorFeatureAssembly', () => {
     ])(
         'buildNavigationCoordinator falls back to the default seek increment when playerConfig is %s',
         (_label, seekIncrementSec) => {
-            const input: OrchestratorNavigationCoordinatorBuilderInput = {
-                config: {
-                    playerConfig: {
-                        seekIncrementSec,
-                    },
-                } as OrchestratorCoordinatorAssemblyInput['config'],
-                modules: {
-                    navigation: { kind: 'navigation' },
-                    epg: { kind: 'epg' },
-                    plexAuth: { kind: 'plex-auth' },
-                    videoPlayer: { kind: 'video-player' },
-                } as unknown as OrchestratorNavigationCoordinatorBuilderInput['modules'],
-                overlays: {
-                    playerOsd: { kind: 'player-osd' },
-                    miniGuide: { kind: 'mini-guide' },
-                        channelNumberOverlay: {
-                        showDigits: jest.fn(),
-                        scheduleHide: jest.fn(),
-                    },
-                } as unknown as OrchestratorNavigationCoordinatorBuilderInput['overlays'],
-                stores: {
-                    developerSettingsStore: {
-                        readDebugLoggingEnabledAndClean: jest.fn(() => false),
-                    },
-                    profileSessionStore: {
-                        readKeepPlayingInSettingsAndClean: jest.fn(() => false),
-                    },
-                } as unknown as OrchestratorNavigationCoordinatorBuilderInput['stores'],
-                diagnostics: {
-                    reportRecoverableAsyncFailure: jest.fn(),
-                    appendIssueDiagnostic: jest.fn(),
-                },
-                playback: {
-                    stopPlayback: jest.fn(),
-                    setPlaybackIntent: jest.fn(() => true),
-                    setPlaybackRouteBlocking: jest.fn(),
-                },
-                schedule: {
-                    setLastChannelChangeSource: jest.fn(),
-                },
-                actions: {
-                    switchToNextChannel: jest.fn(),
-                    switchToPreviousChannel: jest.fn(),
-                    switchToChannelByNumberWithOutcome: jest.fn(),
-                    toggleEPG: jest.fn(),
-                        },
-                nowPlaying: {
-                    handler: jest.fn(() => jest.fn()),
-                },
-            };
+            const input = createInput();
+            input.config = {
+                playerConfig: { seekIncrementSec },
+            } as OrchestratorCoordinatorAssemblyInput['config'];
             const deps = {
                 epgCoordinator: {
                     focusEpgOnCurrentChannel: jest.fn(),

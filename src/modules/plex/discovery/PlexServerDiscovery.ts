@@ -6,6 +6,7 @@ import {
     PlexSavedServerRestoreResult,
     PlexSelectedServerAccessTokenRefreshResult,
     PlexServerSelectionResult,
+    PlexServerSelectionOptions,
     PlexServerDiscoveryConfig,
 } from './interfaces';
 import {
@@ -210,22 +211,30 @@ export class PlexServerDiscovery implements IPlexServerDiscovery {
     }
     public async selectServer(
         serverId: string,
-        options?: PlexDiscoverySignalOptions
+        options?: PlexServerSelectionOptions
     ): Promise<PlexServerSelectionResult> {
         const signal = options?.signal ?? null;
         const context = this._selectionContext.advanceSelection();
         throwIfAborted(signal);
-        return this._selectServer(serverId, options, context);
+        const result = await this._selectServer(serverId, options, context);
+        if (result.kind === 'selected') {
+            this._assertReceiptCurrent(signal, result.receipt);
+        } else {
+            this._assertSelectionCurrent(signal, context);
+        }
+        return result;
     }
     private async _selectServer(
         serverId: string,
-        options: PlexDiscoverySignalOptions | undefined,
+        options: PlexServerSelectionOptions | undefined,
         context: PlexDiscoverySelectionCapture
     ): Promise<PlexServerSelectionResult> {
         const signal = options?.signal ?? null;
         const assertCurrent = (): void => this._assertSelectionCurrent(signal, context);
         assertCurrent();
-        const server = this._findServerById(serverId);
+        const server = serverId.length > 0 && serverId.trim() === serverId
+            ? this._findServerById(serverId)
+            : null;
         if (!server) {
             assertCurrent();
             return { kind: 'server_not_found' };
@@ -252,12 +261,17 @@ export class PlexServerDiscovery implements IPlexServerDiscovery {
             ...server,
             preferredConnection: connection,
         };
+        if (options?.beforeCommit) {
+            await options.beforeCommit();
+            assertCurrent();
+        }
         const receipt = this._selectionState.commitSelection(
             serverId,
             serverWithConnection,
             connection,
             context,
-            signal
+            signal,
+            options?.assertCurrent
         );
         return { kind: 'selected', receipt };
     }
@@ -271,12 +285,13 @@ export class PlexServerDiscovery implements IPlexServerDiscovery {
         return snapshot;
     }
     public restoreSelectedServerSnapshot(
-        snapshot: PlexDiscoverySelectedServerSnapshot
+        snapshot: PlexDiscoverySelectedServerSnapshot,
+        assertCurrent?: () => void
     ): PlexDiscoverySelectionReceipt {
         const accessToken = snapshot.server
             ? this._snapshotAccessTokens.get(snapshot) ?? null
             : null;
-        return this._selectionState.restoreSnapshot(snapshot, accessToken);
+        return this._selectionState.restoreSnapshot(snapshot, accessToken, assertCurrent);
     }
 
     public captureCurrentSelectionReceipt(): PlexDiscoverySelectionReceipt | null {
@@ -383,8 +398,13 @@ export class PlexServerDiscovery implements IPlexServerDiscovery {
     public getActiveConnectionUri(): string | null {
         return this.getServerUri();
     }
-    public clearSelection(): void {
-        this._selectionState.clear();
+    public clearSelection(options?: {
+        snapshot: PlexDiscoverySelectedServerSnapshot;
+        assertCurrent(): void;
+    }): PlexDiscoverySelectionReceipt {
+        if (!options) this._synchronizeCloudCredentialScope();
+        if (options) this._selectionContext.assertSnapshotCurrent(options.snapshot);
+        return this._selectionState.clear(options?.assertCurrent);
     }
     public getServers(): PlexServer[] {
         return clonePlexServerViews(this._state.servers);
@@ -580,13 +600,16 @@ export class PlexServerDiscovery implements IPlexServerDiscovery {
             return;
         }
         this._cloudCredentialIdentity = credentialIdentity;
-        this._selectionContext.advance();
         this._discoveryContextVersion += 1;
         this._discoveryRequest = null;
         this._state.selectedServer = null;
         this._state.selectedConnection = null;
         this._state.lastRefreshAt = null;
         this._state.servers = [];
+        // A snapshot may retain a PMS token from the previous cloud identity.
+        // Invalidate it before any checked storage mutation or receipt listener runs.
+        const context = this._selectionContext.advanceStorageNamespace();
+        this._selectionContext.assertCurrent(context);
     }
 
     private _commitDiscoveredServers(servers: PlexServerResource[]): void {
@@ -637,7 +660,9 @@ export class PlexServerDiscovery implements IPlexServerDiscovery {
             },
             readSavedServerId: (): string | null => {
                 assertCurrent();
-                return this._serverSelectionStore.readSelectedServerIdAndClean();
+                const savedId = this._serverSelectionStore.readSelectedServerIdAndClean();
+                if (savedId === undefined) throw new Error('Saved Plex server preference is unavailable.');
+                return savedId;
             },
             clearSavedServerId: (): void => {
                 assertCurrent();

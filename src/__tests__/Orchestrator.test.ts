@@ -27,6 +27,7 @@ import type { ScheduledProgram } from '../modules/scheduler/scheduler';
 import { CHANNEL_BADGE_CONTAINER_ID } from '../modules/ui/channel-badge';
 import { LINEUP_STORAGE_KEYS } from '../config/storageKeys';
 import { InitializationCoordinator, STARTUP_PHASE } from '../core/initialization/InitializationCoordinator';
+import { OrchestratorStorageContext } from '../core/orchestrator/storage/OrchestratorStorageContext';
 import { ChannelTuningCoordinator } from '../core/channel-tuning';
 import type { PlatformServices } from '../platform';
 import type { StreamDecision } from '../modules/plex/stream';
@@ -168,7 +169,6 @@ const mockLifecycle = {
     getPhase: jest.fn().mockReturnValue('ready'),
     getErrorUserMessage: jest.fn().mockReturnValue('Test message'),
     restoreState: jest.fn().mockResolvedValue(null),
-    saveState: jest.fn().mockResolvedValue(undefined),
     reportError: jest.fn(),
     onPause: jest.fn(() => ({ dispose: jest.fn() })),
     onResume: jest.fn(() => ({ dispose: jest.fn() })),
@@ -318,9 +318,6 @@ const createStoredCredentials = (
             issuedAt: new Date(),
         },
         activeUserId: userId,
-        selectedServerByUserId: {
-            [userId]: { serverId: null, serverUri: null },
-        },
     } satisfies PlexAuthDataV2,
 });
 
@@ -356,7 +353,10 @@ jest.mock('../modules/plex/auth', () => {
 
 // Mock PlexServerDiscovery
 let mockDiscoverySelectionContext = new PlexDiscoverySelectionContext();
-const createSelectedDiscoveryResult = (): { kind: 'selected'; receipt: object } => {
+const createSelectedDiscoveryResult = async (
+    _serverId: string, options?: { beforeCommit?(): Promise<void> }
+): Promise<{ kind: 'selected'; receipt: object }> => {
+    await options?.beforeCommit?.();
     const capture = mockDiscoverySelectionContext.advance();
     return {
         kind: 'selected',
@@ -393,11 +393,14 @@ const mockPlexDiscovery = {
         storedServerId: null,
     }),
     restoreSelectedServerSnapshot: jest.fn(restoreDiscoverySnapshot),
-    selectServer: jest.fn().mockImplementation(async () => createSelectedDiscoveryResult()),
+    selectServer: jest.fn().mockImplementation(createSelectedDiscoveryResult),
     getSelectionReceiptSignal: jest.fn((receipt) => mockDiscoverySelectionContext.getReceiptSignal(receipt)),
     assertSelectionReceiptCurrent: jest.fn((receipt) => mockDiscoverySelectionContext.assertReceiptCurrent(receipt)),
     captureCurrentSelectionReceipt: jest.fn(),
-    clearSelection: jest.fn(() => { mockDiscoverySelectionContext.advance(); }),
+    clearSelection: jest.fn(() => mockDiscoverySelectionContext.issueReceipt(
+        mockDiscoverySelectionContext.advance(),
+        'unselected'
+    )),
     setStorageKeys: jest.fn(),
     on: jest.fn(() => ({ dispose: jest.fn() })),
 };
@@ -481,7 +484,6 @@ const mockChannelManager = {
     resolveChannelContent: jest.fn().mockResolvedValue({
         channelId: 'ch1',
         items: [],
-        orderedItems: [],
         totalDurationMs: 0,
         resolvedAt: Date.now(),
     }),
@@ -732,7 +734,7 @@ describe('AppOrchestrator', () => {
         mockPlexDiscovery.restoreSelectedServerSnapshot.mockReset();
         mockPlexDiscovery.restoreSelectedServerSnapshot.mockImplementation(restoreDiscoverySnapshot);
         mockPlexDiscovery.selectServer.mockReset();
-        mockPlexDiscovery.selectServer.mockImplementation(async () => createSelectedDiscoveryResult());
+        mockPlexDiscovery.selectServer.mockImplementation(createSelectedDiscoveryResult);
         mockPlexDiscovery.getSelectionReceiptSignal.mockClear();
         mockPlexDiscovery.assertSelectionReceiptCurrent.mockClear();
         mockPlexDiscovery.captureCurrentSelectionReceipt.mockClear();
@@ -744,7 +746,10 @@ describe('AppOrchestrator', () => {
             );
         });
         mockPlexDiscovery.clearSelection.mockReset();
-        mockPlexDiscovery.clearSelection.mockImplementation(() => { mockDiscoverySelectionContext.advance(); });
+        mockPlexDiscovery.clearSelection.mockImplementation(() => mockDiscoverySelectionContext.issueReceipt(
+            mockDiscoverySelectionContext.advance(),
+            'unselected'
+        ));
         resetMockPlexDiscoveryOn();
 
         mockChannelManager.getAllChannels.mockReset();
@@ -753,7 +758,6 @@ describe('AppOrchestrator', () => {
         mockChannelManager.resolveChannelContent.mockResolvedValue({
             channelId: 'ch1',
             items: [],
-            orderedItems: [],
             totalDurationMs: 0,
             resolvedAt: Date.now(),
         });
@@ -991,7 +995,6 @@ describe('AppOrchestrator', () => {
 
                 expect(require('../modules/lifecycle').AppLifecycle).toHaveBeenCalledWith(
                     undefined,
-                    undefined,
                     platformServices.lifecycle
                 );
                 expect(require('../modules/navigation').NavigationManager).toHaveBeenCalledWith(
@@ -1006,6 +1009,7 @@ describe('AppOrchestrator', () => {
                 expect(require('../modules/player').VideoPlayer).toHaveBeenCalledWith({
                     playbackService: platformServices.playback,
                     subtitleService: platformServices.subtitle,
+                    captureRetryPermission: expect.any(Function),
                 });
             });
     });
@@ -1023,12 +1027,11 @@ describe('AppOrchestrator', () => {
                 .spyOn(EPGCoordinator.prototype, 'refreshEpgSchedules')
                 .mockResolvedValue(READY_EPG_REFRESH_RESULT);
             try {
-                mockPlexDiscovery.selectServer.mockImplementation(async () => createSelectedDiscoveryResult());
+                mockPlexDiscovery.selectServer.mockImplementation(createSelectedDiscoveryResult);
                 mockPlexAuth.readStoredCredentialsAndClearCorruption.mockReturnValue(createStoredCredentials('valid-token'));
 
                 await expect(orchestrator.selectServer('server-1')).resolves.toEqual({
                     kind: 'selected',
-                    persistedSelection: 'updated',
                     epgRefresh: { kind: 'succeeded', result: READY_EPG_REFRESH_RESULT },
                 });
 
@@ -1053,12 +1056,11 @@ describe('AppOrchestrator', () => {
                 .mockRejectedValue(refreshError);
 
             try {
-                mockPlexDiscovery.selectServer.mockImplementation(async () => createSelectedDiscoveryResult());
+                mockPlexDiscovery.selectServer.mockImplementation(createSelectedDiscoveryResult);
                 mockPlexAuth.readStoredCredentialsAndClearCorruption.mockReturnValue(createStoredCredentials('valid-token'));
 
                 await expect(orchestrator.selectServer('server-1')).resolves.toEqual({
                     kind: 'selected',
-                    persistedSelection: 'updated',
                     epgRefresh: { kind: 'failed', error: refreshError },
                 });
                 expect(mockPlexDiscovery.restoreSelectedServerSnapshot).not.toHaveBeenCalled();
@@ -1080,27 +1082,12 @@ describe('AppOrchestrator', () => {
                 const clearSelectedSnapshotSpy = jest.spyOn(EPGCoordinator.prototype, 'clearSelectedChannelScheduleSnapshot');
                 const clearScheduleCachesSpy = jest.spyOn(EPGCoordinator.prototype, 'clearScheduleCaches');
                 const storedCredentials = createStoredCredentials('valid-token');
-                if (storedCredentials.kind !== 'available') {
-                    throw new Error('Expected available stored credentials in test setup');
-                }
-                storedCredentials.credentials.selectedServerByUserId['user-1'] = {
-                    serverId: 'server-123',
-                    serverUri: 'http://example',
-                };
                 mockPlexAuth.readStoredCredentialsAndClearCorruption.mockReturnValue(storedCredentials);
                 try {
                     await orchestrator.clearSelectedServer();
 
                     expect(mockPlexDiscovery.clearSelection).toHaveBeenCalledTimes(1);
-                    expect(mockPlexAuth.storeCredentials).toHaveBeenCalledWith(
-                        expect.objectContaining({
-                            activeUserId: 'user-1',
-                            selectedServerByUserId: expect.objectContaining({
-                                'user-1': { serverId: null, serverUri: null },
-                            }),
-                        }),
-                        { emitAuthChange: false }
-                    );
+                    expect(mockPlexAuth.storeCredentials).not.toHaveBeenCalled();
                     expect(mockChannelManager.clearRuntimeState).toHaveBeenCalledTimes(1);
                     expect(clearSelectedSnapshotSpy).toHaveBeenCalledTimes(1);
                     expect(clearScheduleCachesSpy).toHaveBeenCalledTimes(1);
@@ -1684,7 +1671,6 @@ describe('AppOrchestrator', () => {
             await pauseHandler?.();
             expect(mockVideoPlayer.pause).toHaveBeenCalled();
             expect(mockScheduler.pauseSyncTimer).toHaveBeenCalled();
-            expect(mockLifecycle.saveState).toHaveBeenCalled();
 
             await resumeHandler?.();
             expect(mockScheduler.resumeSyncTimer).toHaveBeenCalled();
@@ -2040,7 +2026,7 @@ describe('AppOrchestrator', () => {
 
             mockChannelManager.resolveChannelContent.mockImplementation(async () => {
                 resolveOrder.push('resolve');
-                return { channelId: 'ch1', items: [], orderedItems: [], totalDurationMs: 0, resolvedAt: Date.now() };
+                return { channelId: 'ch1', items: [], totalDurationMs: 0, resolvedAt: Date.now() };
             });
             mockScheduler.loadChannel.mockImplementation(() => {
                 resolveOrder.push('load');
@@ -2059,13 +2045,13 @@ describe('AppOrchestrator', () => {
             // Make first resolveChannelContent call take some time.
             let resolveFirst: () => void = (): void => { };
             mockChannelManager.resolveChannelContent.mockImplementation(
-                (channelId: string): Promise<{ channelId: string; items: never[]; orderedItems: never[]; totalDurationMs: number; resolvedAt: number }> =>
-                    new Promise<{ channelId: string; items: never[]; orderedItems: never[]; totalDurationMs: number; resolvedAt: number }>((resolve) => {
+                (channelId: string): Promise<{ channelId: string; items: never[]; totalDurationMs: number; resolvedAt: number }> =>
+                    new Promise<{ channelId: string; items: never[]; totalDurationMs: number; resolvedAt: number }>((resolve) => {
                         if (mockChannelManager.resolveChannelContent.mock.calls.length === 1) {
-                            resolveFirst = (): void => resolve({ channelId, items: [], orderedItems: [], totalDurationMs: 0, resolvedAt: Date.now() });
+                            resolveFirst = (): void => resolve({ channelId, items: [], totalDurationMs: 0, resolvedAt: Date.now() });
                             return;
                         }
-                        resolve({ channelId, items: [], orderedItems: [], totalDurationMs: 0, resolvedAt: Date.now() });
+                        resolve({ channelId, items: [], totalDurationMs: 0, resolvedAt: Date.now() });
                     })
             );
 
@@ -2094,13 +2080,13 @@ describe('AppOrchestrator', () => {
         it('propagates abort rejections for public channel switches superseded while queued', async () => {
             let resolveFirst: () => void = (): void => { };
             mockChannelManager.resolveChannelContent.mockImplementation(
-                (channelId: string): Promise<{ channelId: string; items: never[]; orderedItems: never[]; totalDurationMs: number; resolvedAt: number }> =>
-                    new Promise<{ channelId: string; items: never[]; orderedItems: never[]; totalDurationMs: number; resolvedAt: number }>((resolve) => {
+                (channelId: string): Promise<{ channelId: string; items: never[]; totalDurationMs: number; resolvedAt: number }> =>
+                    new Promise<{ channelId: string; items: never[]; totalDurationMs: number; resolvedAt: number }>((resolve) => {
                         if (mockChannelManager.resolveChannelContent.mock.calls.length === 1) {
-                            resolveFirst = (): void => resolve({ channelId, items: [], orderedItems: [], totalDurationMs: 0, resolvedAt: Date.now() });
+                            resolveFirst = (): void => resolve({ channelId, items: [], totalDurationMs: 0, resolvedAt: Date.now() });
                             return;
                         }
-                        resolve({ channelId, items: [], orderedItems: [], totalDurationMs: 0, resolvedAt: Date.now() });
+                        resolve({ channelId, items: [], totalDurationMs: 0, resolvedAt: Date.now() });
                     })
             );
 
@@ -3485,13 +3471,30 @@ describe('AppOrchestrator', () => {
                 it('continues to propagate unrelated sign-out discovery cleanup failures', async () => {
                     await orchestrator.initialize(mockConfig);
                     const cleanupError = new Error('discovery cleanup failed');
+                    const configureStorage = jest.spyOn(
+                        OrchestratorStorageContext.prototype,
+                        'configureChannelManagerStorageForSelectedServer'
+                    );
+                    const resume = jest.spyOn(InitializationCoordinator.prototype, 'runStartup');
+                    mockPlexAuth.validateStoredCredentials.mockResolvedValue(createStoredValidationResult('missing'));
+                    mockPlexAuth.on.mockClear();
                     mockPlexDiscovery.clearSelection.mockImplementationOnce(() => {
                         throw cleanupError;
                     });
 
-                    await expect(orchestrator.signOutPlex()).rejects.toBe(cleanupError);
-                    expect(mockNavigation.resetToAuth).toHaveBeenCalledTimes(1);
-                    expect(mockChannelManager.clearRuntimeState).toHaveBeenCalledTimes(1);
+                    try {
+                        await expect(orchestrator.signOutPlex()).rejects.toBe(cleanupError);
+                        expect(mockNavigation.resetToAuth).toHaveBeenCalled();
+                        expect(mockChannelManager.clearRuntimeState).toHaveBeenCalled();
+                        expect(configureStorage).toHaveBeenCalled();
+                        expect(resume).toHaveBeenCalledWith(STARTUP_PHASE.RESUME_AFTER_AUTH_CHANGE);
+                        expect(mockPlexAuth.on).toHaveBeenCalledWith('authChange', expect.any(Function));
+                        expect(configureStorage.mock.invocationCallOrder[0]!)
+                            .toBeLessThan(resume.mock.invocationCallOrder[0]!);
+                    } finally {
+                        configureStorage.mockRestore();
+                        resume.mockRestore();
+                    }
                 });
     });
 
@@ -3527,7 +3530,6 @@ describe('AppOrchestrator', () => {
                         mockChannelManager.resolveChannelContent.mockResolvedValue({
                             channelId: mockChannel.id,
                             items: [],
-                            orderedItems: [],
                             totalDurationMs: 0,
                             resolvedAt: Date.now(),
                         });

@@ -20,15 +20,9 @@ jest.mock('../assembly/EpgChannelSetupCoordinatorAssembly', () => ({
     buildEpgCoordinator: (...args: unknown[]): unknown => buildEpgCoordinator(...args),
     bindEpgVisibleRangeChange: (...args: unknown[]): unknown => bindEpgVisibleRangeChange(...args),
     buildChannelSetupOwners: (...args: unknown[]): unknown => buildChannelSetupOwners(...args),
-    buildEpgCoordinatorInput: jest.requireActual('../assembly/EpgChannelSetupCoordinatorAssembly')
-        .buildEpgCoordinatorInput,
-    buildChannelSetupInput: jest.requireActual('../assembly/EpgChannelSetupCoordinatorAssembly')
-        .buildChannelSetupInput,
 }));
 jest.mock('../assembly/NowPlayingDebugCoordinatorAssembly', () => ({
     buildNowPlayingDebugManager: (...args: unknown[]): unknown => buildNowPlayingDebugManager(...args),
-    buildNowPlayingDebugManagerInput: jest.requireActual('../assembly/NowPlayingDebugCoordinatorAssembly')
-        .buildNowPlayingDebugManagerInput,
 }));
 jest.mock('../assembly/PlaybackOsdCoordinatorAssembly', () => ({
     buildPlayerOsdCoordinator: (...args: unknown[]): unknown => buildPlayerOsdCoordinator(...args),
@@ -36,24 +30,10 @@ jest.mock('../assembly/PlaybackOsdCoordinatorAssembly', () => ({
     buildPlaybackRecovery: (...args: unknown[]): unknown => buildPlaybackRecovery(...args),
     buildPlaybackOptionsCoordinator: (...args: unknown[]): unknown => buildPlaybackOptionsCoordinator(...args),
     buildChannelTuningCoordinator: (...args: unknown[]): unknown => buildChannelTuningCoordinator(...args),
-    buildPlayerOsdCoordinatorInput: jest.requireActual('../assembly/PlaybackOsdCoordinatorAssembly')
-        .buildPlayerOsdCoordinatorInput,
-    buildChannelTransitionCoordinatorInput: jest.requireActual('../assembly/PlaybackOsdCoordinatorAssembly')
-        .buildChannelTransitionCoordinatorInput,
-    buildPlaybackRecoveryInput: jest.requireActual('../assembly/PlaybackOsdCoordinatorAssembly')
-        .buildPlaybackRecoveryInput,
-    buildPlaybackOptionsCoordinatorInput: jest.requireActual('../assembly/PlaybackOsdCoordinatorAssembly')
-        .buildPlaybackOptionsCoordinatorInput,
-    buildChannelTuningInput: jest.requireActual('../assembly/PlaybackOsdCoordinatorAssembly')
-        .buildChannelTuningInput,
 }));
 jest.mock('../assembly/NavigationModalCoordinatorAssembly', () => ({
     buildMiniGuideCoordinator: (...args: unknown[]): unknown => buildMiniGuideCoordinator(...args),
     buildNavigationCoordinator: (...args: unknown[]): unknown => buildNavigationCoordinator(...args),
-    buildMiniGuideCoordinatorInput: jest.requireActual('../assembly/NavigationModalCoordinatorAssembly')
-        .buildMiniGuideCoordinatorInput,
-    buildNavigationCoordinatorInput: jest.requireActual('../assembly/NavigationModalCoordinatorAssembly')
-        .buildNavigationCoordinatorInput,
 }));
 
 import {
@@ -198,204 +178,36 @@ describe('createOrchestratorCoordinators', () => {
 
         const coordinators = createOrchestratorCoordinators(deps);
 
-        const epgBuilderInput = buildEpgCoordinator.mock.calls[0]?.[0];
-        expect(epgBuilderInput).toEqual({
-            epgDebugRuntime: deps.epgDebugRuntime,
-            config: deps.config,
-            moduleStatus: deps.moduleStatus,
-            init: deps.init,
-            modules: {
-                navigation: deps.modules.navigation,
-                epg: deps.modules.epg,
-                channelManager: deps.modules.channelManager,
-                scheduler: deps.modules.scheduler,
-            },
-            stores: {
-                epgPreferencesStore: deps.stores.epgPreferencesStore,
-            },
-            diagnostics: {
-                appendIssueDiagnostic: deps.diagnostics.appendIssueDiagnostic,
-            },
-            schedule: {
-                lastChannelChangeSource: deps.schedule.lastChannelChangeSource,
-                setLastChannelChangeSource: deps.schedule.setLastChannelChangeSource,
-                getLocalMidnightMs: deps.schedule.getLocalMidnightMs,
-                buildDailyScheduleConfig: deps.schedule.buildDailyScheduleConfig,
-            },
-            actions: {
-                switchToChannel: deps.actions.switchToChannel,
-                switchToChannelWithOutcome: deps.actions.switchToChannelWithOutcome,
-                onOverlayVisibilityChange: deps.actions.onOverlayVisibilityChange,
-            },
-            nowPlaying: deps.nowPlaying,
+        const assemblySteps = [
+            buildEpgCoordinator,
+            bindEpgVisibleRangeChange,
+            buildChannelSetupOwners,
+            buildNowPlayingDebugManager,
+            buildPlayerOsdCoordinator,
+            buildMiniGuideCoordinator,
+            buildChannelTransitionCoordinator,
+            buildPlaybackRecovery,
+            buildPlaybackOptionsCoordinator,
+            buildChannelTuningCoordinator,
+            buildNavigationCoordinator,
+        ];
+        const invocationOrder = assemblySteps.map((step) => {
+            expect(step).toHaveBeenCalledTimes(1);
+            return step.mock.invocationCallOrder[0]!;
         });
-        expect(epgBuilderInput).not.toHaveProperty('overlays');
-        expect(bindEpgVisibleRangeChange).toHaveBeenCalledWith(epgBuilderInput, epgCoordinator);
+        expect(invocationOrder).toEqual([...invocationOrder].sort((a, b) => a - b));
 
-        const channelSetupInput = buildChannelSetupOwners.mock.calls[0]?.[0];
-        expect(channelSetupInput).toEqual({
-            init: deps.init,
-            modules: {
-                navigation: deps.modules.navigation,
-                plexLibrary: deps.modules.plexLibrary,
-                channelManager: deps.modules.channelManager,
-            },
-            schedule: {
-                getActiveUserId: deps.schedule.getActiveUserId,
-                getSelectedServerId: deps.schedule.getSelectedServerId,
-            },
-            diagnostics: {
-                appendIssueDiagnostic: deps.diagnostics.appendIssueDiagnostic,
-            },
+        expect(bindEpgVisibleRangeChange).toHaveBeenCalledWith(deps.config, epgCoordinator);
+        expect(buildChannelSetupOwners).toHaveBeenCalledWith(deps, epgCoordinator);
+        expect(buildPlaybackOptionsCoordinator).toHaveBeenCalledWith(deps, playbackRecovery, expect.any(Function));
+        expect(buildChannelTuningCoordinator).toHaveBeenCalledWith(deps, playbackRecovery, channelTransitionCoordinator);
+        expect(buildNavigationCoordinator).toHaveBeenCalledWith(deps, {
+            epgCoordinator,
+            channelSetup,
+            playerOsdCoordinator,
+            miniGuideCoordinator,
+            channelTransitionCoordinator,
         });
-        expect(channelSetupInput).not.toHaveProperty('overlays');
-        expect(buildChannelSetupOwners).toHaveBeenCalledWith(channelSetupInput, epgCoordinator);
-
-        expect(buildNowPlayingDebugManager.mock.calls[0]?.[0]).toEqual({
-            modules: {
-                navigation: deps.modules.navigation,
-                plexStreamResolver: deps.modules.plexStreamResolver,
-                scheduler: deps.modules.scheduler,
-            },
-            stores: {
-                debugOverridesStore: deps.stores.debugOverridesStore,
-            },
-            playback: {
-                state: deps.playback.state,
-            },
-        });
-        expect(buildPlayerOsdCoordinator.mock.calls[0]?.[0]).toEqual({
-            config: deps.config,
-            modules: {
-                navigation: deps.modules.navigation,
-                scheduler: deps.modules.scheduler,
-                channelManager: deps.modules.channelManager,
-                videoPlayer: deps.modules.videoPlayer,
-                plexLibrary: deps.modules.plexLibrary,
-            },
-            overlays: {
-                playerOsd: deps.overlays.playerOsd,
-                miniGuide: deps.overlays.miniGuide,
-                sleepTimer: deps.overlays.sleepTimer,
-            },
-            stores: {
-                nowPlayingDisplayStore: deps.stores.nowPlayingDisplayStore,
-            },
-            playback: {
-                state: deps.playback.state,
-                buildPlexResourceUrl: deps.playback.buildPlexResourceUrl,
-                setPlaybackIntent: deps.playback.setPlaybackIntent,
-                getPlaybackInfoSnapshot: deps.playback.getPlaybackInfoSnapshot,
-            },
-            schedule: {
-                getActiveUserId: deps.schedule.getActiveUserId,
-                getSelectedServerId: deps.schedule.getSelectedServerId,
-            },
-            actions: {
-                onOverlayVisibilityChange: deps.actions.onOverlayVisibilityChange,
-                toggleEPG: deps.actions.toggleEPG,
-                switchToChannel: expect.any(Function),
-            },
-        });
-        expect(buildMiniGuideCoordinator).toHaveBeenCalledWith({
-            config: deps.config,
-            modules: {
-                channelManager: deps.modules.channelManager,
-                scheduler: deps.modules.scheduler,
-            },
-            playback: { getWatchingChannelId: deps.playback.getWatchingChannelId },
-            overlays: {
-                miniGuide: deps.overlays.miniGuide,
-            },
-            schedule: {
-                buildDailyScheduleConfig: deps.schedule.buildDailyScheduleConfig,
-            },
-            actions: {
-                switchToChannel: deps.actions.switchToChannel,
-                toggleEPG: deps.actions.toggleEPG,
-            },
-            nowPlaying: deps.nowPlaying,
-        });
-        expect(buildChannelTransitionCoordinator).toHaveBeenCalledWith({
-            modules: {
-                navigation: deps.modules.navigation,
-                videoPlayer: deps.modules.videoPlayer,
-            },
-            overlays: {
-                channelTransitionOverlay: deps.overlays.channelTransitionOverlay,
-            },
-            actions: {
-                onChannelTransitionActivityChange: deps.actions.onChannelTransitionActivityChange,
-            },
-        });
-        expect(buildPlaybackRecovery.mock.calls[0]?.[0]).not.toHaveProperty('config');
-        expect(buildPlaybackOptionsCoordinator).toHaveBeenCalledWith(
-            {
-                modules: {
-                    videoPlayer: deps.modules.videoPlayer,
-                    scheduler: deps.modules.scheduler,
-                    channelManager: deps.modules.channelManager,
-                },
-                stores: {
-                    subtitlePreferencesStore: deps.stores.subtitlePreferencesStore,
-                },
-                playback: { state: deps.playback.state },
-                schedule: {
-                    getActiveUserId: deps.schedule.getActiveUserId,
-                    getSelectedServerId: deps.schedule.getSelectedServerId,
-                },
-                nowPlaying: deps.nowPlaying,
-            },
-            playbackRecovery,
-            expect.any(Function)
-        );
-        expect(buildChannelTuningCoordinator.mock.calls[0]?.[0]).not.toHaveProperty('overlays');
-        expect(buildNavigationCoordinator).toHaveBeenCalledWith(
-            {
-                config: deps.config,
-                modules: {
-                    navigation: deps.modules.navigation,
-                    epg: deps.modules.epg,
-                    plexAuth: deps.modules.plexAuth,
-                    videoPlayer: deps.modules.videoPlayer,
-                },
-                overlays: {
-                    playerOsd: deps.overlays.playerOsd,
-                    miniGuide: deps.overlays.miniGuide,
-                    channelNumberOverlay: deps.overlays.channelNumberOverlay,
-                },
-                stores: {
-                    developerSettingsStore: deps.stores.developerSettingsStore,
-                    profileSessionStore: deps.stores.profileSessionStore,
-                },
-                diagnostics: {
-                    reportRecoverableAsyncFailure: deps.diagnostics.reportRecoverableAsyncFailure,
-                    appendIssueDiagnostic: deps.diagnostics.appendIssueDiagnostic,
-                },
-                playback: {
-                    stopPlayback: deps.playback.stopPlayback,
-                    setPlaybackIntent: deps.playback.setPlaybackIntent,
-                    setPlaybackRouteBlocking: deps.playback.setPlaybackRouteBlocking,
-                },
-                schedule: {
-                    setLastChannelChangeSource: deps.schedule.setLastChannelChangeSource,
-                },
-                actions: {
-                    switchToNextChannel: deps.actions.switchToNextChannel,
-                    switchToPreviousChannel: deps.actions.switchToPreviousChannel,
-                    switchToChannelByNumberWithOutcome: deps.actions.switchToChannelByNumberWithOutcome,
-                    toggleEPG: deps.actions.toggleEPG,
-                },
-                nowPlaying: deps.nowPlaying,
-            },
-            expect.objectContaining({
-                epgCoordinator,
-                channelSetup,
-                playerOsdCoordinator,
-                miniGuideCoordinator,
-                channelTransitionCoordinator,
-            })
-        );
         expect(coordinators).toEqual({
             epgCoordinator,
             channelSetup,
@@ -466,6 +278,7 @@ describe('createOrchestratorCoordinators', () => {
         });
         buildNowPlayingDebugManager.mockReturnValue({ kind: 'debug-manager' });
         buildPlayerOsdCoordinator.mockImplementation((_deps, callback) => {
+            expect(() => callback('audio')).toThrow('Playback options policy is not initialized');
             getTrackDrawer = callback;
             return { kind: 'player-osd' };
         });

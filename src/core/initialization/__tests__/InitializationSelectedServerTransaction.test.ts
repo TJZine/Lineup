@@ -25,7 +25,6 @@ interface TransactionHarness {
     transactionController: AbortController;
     commitController: AbortController;
     authController: AbortController;
-    validateStoredCredentials: jest.Mock;
     navigation: { replaceScreen: jest.Mock };
     channelManager: { getLastLoadOutcome: jest.Mock };
 }
@@ -38,13 +37,11 @@ function createHarness(): TransactionHarness {
             if (authController.signal.aborted) throw authController.signal.reason;
         },
     };
-    const validateStoredCredentials = jest.fn().mockResolvedValue({ kind: 'active_valid', guard });
     const navigation = { replaceScreen: jest.fn() };
     const channelManager = {
         getLastLoadOutcome: jest.fn(() => ({ kind: 'absent' as const, generation: 1, revision: 1 })),
     };
     const deps: jest.Mocked<InitializationSelectedServerTransactionDeps> = {
-        getPlexAuth: jest.fn(() => ({ validateStoredCredentials })),
         isSelectedServerConnected: jest.fn(() => true),
         initializePlaybackRuntime: jest.fn().mockResolvedValue(undefined),
         initializeEpg: jest.fn().mockResolvedValue(undefined),
@@ -63,6 +60,7 @@ function createHarness(): TransactionHarness {
     const transactionController = new AbortController();
     const commitController = new AbortController();
     const request: SelectedServerInitializationRequest = {
+        authGuard: guard,
         signal: transactionController.signal,
         assertCurrent: (): void => {
             if (transactionController.signal.aborted) throw transactionController.signal.reason;
@@ -81,7 +79,6 @@ function createHarness(): TransactionHarness {
         transactionController,
         commitController,
         authController,
-        validateStoredCredentials,
         navigation,
         channelManager,
     };
@@ -230,19 +227,7 @@ describe('InitializationSelectedServerTransaction', () => {
         expect(deps.publishCommitStart).not.toHaveBeenCalled();
     });
 
-    it('stops for unavailable auth or server without publishing', async () => {
-        const authHarness = createHarness();
-        authHarness.validateStoredCredentials.mockResolvedValue({
-            kind: 'missing',
-            guard: {
-                signal: new AbortController().signal,
-                assertCurrent: jest.fn(),
-            },
-        });
-        const authResult = await new InitializationSelectedServerTransaction(authHarness.deps)
-            .run(authHarness.request);
-        expect(authResult).toEqual({ kind: 'stopped', reason: 'auth_required' });
-
+    it('stops for an unavailable server without publishing', async () => {
         const serverHarness = createHarness();
         serverHarness.deps.isSelectedServerConnected.mockReturnValue(false);
         const serverResult = await new InitializationSelectedServerTransaction(serverHarness.deps)
@@ -323,17 +308,17 @@ describe('InitializationSelectedServerTransaction', () => {
             { kind: 'stopped', reason: 'auth_required' },
         ],
     ] as const)('classifies an outer-catch failure without invalidating the request', async (error, expected) => {
-        const { deps, request, validateStoredCredentials } = createHarness();
-        validateStoredCredentials.mockRejectedValue(error);
+        const { deps, request } = createHarness();
+        deps.initializePlaybackRuntime.mockRejectedValue(error);
 
         await expect(new InitializationSelectedServerTransaction(deps).run(request))
             .resolves.toEqual(expected);
     });
 
     it('returns an unrelated outer-catch failure unchanged', async () => {
-        const { deps, request, validateStoredCredentials } = createHarness();
+        const { deps, request } = createHarness();
         const error = new Error('unexpected selected-server initialization failure');
-        validateStoredCredentials.mockRejectedValue(error);
+        deps.initializePlaybackRuntime.mockRejectedValue(error);
 
         await expect(new InitializationSelectedServerTransaction(deps).run(request))
             .resolves.toEqual({ kind: 'failed', error });

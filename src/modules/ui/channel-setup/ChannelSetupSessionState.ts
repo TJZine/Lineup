@@ -17,7 +17,6 @@ import type {
     ChannelExpansionState,
     ChannelSetupPreviewUiStatus,
     ChannelSetupSessionSnapshot,
-    EstimateKey,
     SeriesOrderingState,
     SetupStep,
     SetupStrategyState,
@@ -79,6 +78,7 @@ const clonePreview = (preview: ChannelSetupPreview | null): ChannelSetupPreview 
         estimates: { ...preview.estimates },
         warnings: [...preview.warnings],
         reachedMaxChannels: preview.reachedMaxChannels,
+        excludedByLimit: preview.excludedByLimit,
         ...(preview.status ? { status: preview.status } : {}),
         ...(preview.message ? { message: preview.message } : {}),
         ...(preview.failureReason ? { failureReason: preview.failureReason } : {}),
@@ -148,8 +148,6 @@ export class ChannelSetupSessionState {
     reviewError: string | null = null;
     lastPreviewKey: string | null = null;
     pendingPreviewKey: string | null = null;
-    previewDeltas: Partial<Record<EstimateKey, number>> = {};
-    previewDeltaExpiresAtMs = 0;
     recordApplied = false;
     setupContext: ChannelSetupContext = 'unknown';
     sessionToken = 0;
@@ -187,8 +185,6 @@ export class ChannelSetupSessionState {
             previewStatus: this.previewStatus,
             review: cloneReview(this.review),
             reviewError: this.reviewError,
-            previewDeltas: { ...this.previewDeltas },
-            previewDeltaExpiresAtMs: this.previewDeltaExpiresAtMs,
             recordApplied: this.recordApplied,
             setupContext: this.setupContext,
         };
@@ -251,11 +247,6 @@ export class ChannelSetupSessionState {
         this.wholeLineupReplacementConfirmReviewId = null;
     }
 
-    clearPreviewDeltas(): void {
-        this.previewDeltas = {};
-        this.previewDeltaExpiresAtMs = 0;
-    }
-
     clearDerivedPlanningState(): void {
         this.clearReviewForEdits();
         this.preview = null;
@@ -263,7 +254,6 @@ export class ChannelSetupSessionState {
         this.previewStatus = 'idle';
         this.lastPreviewKey = null;
         this.pendingPreviewKey = null;
-        this.clearPreviewDeltas();
     }
 
     buildConfig(serverId: string): ChannelSetupConfig {

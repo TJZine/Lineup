@@ -190,6 +190,27 @@ test('accepts a reduced role roster and no local skills through the verifier ent
     }
 });
 
+test('validates remaining active plans after an obsolete plan is removed locally', () => {
+    const fixtureRoot = createVerifierFixture();
+    try {
+        const retired = 'docs/plans/retired.md';
+        const current = 'docs/plans/current.md';
+        writeFixtureFile(fixtureRoot, retired, '# Historical plan\n');
+        writeFixtureFile(fixtureRoot, current, 'Status: Active\n## Goal\n## Verification\n');
+        execFileSync('git', ['add', 'docs/plans'], { cwd: fixtureRoot });
+        rmSync(path.join(fixtureRoot, retired));
+
+        const invalid = runVerifier(fixtureRoot);
+        assert.equal(invalid.status, 1);
+        assert.match(invalid.stderr, /current\.md: active plan missing acceptance section/u);
+        writeFixtureFile(fixtureRoot, current, 'Status: Active\n## Goal\n## Acceptance\n## Verification\n');
+        const valid = runVerifier(fixtureRoot);
+        assert.equal(valid.status, 0, valid.stderr);
+    } finally {
+        rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+});
+
 test('reports a tracked skill deleted from the working tree', () => {
     const fixtureRoot = createVerifierFixture();
     try {
@@ -256,7 +277,7 @@ test('keeps exact model and effort defaults owned by each role TOML', () => {
 
 test('rejects invalid role model, effort, sandbox, and keys', () => {
     const mutations = [
-        ['.codex/agents/worker.toml', (content) => content.replace('gpt-6-sol', ' '), 'role model invalid'],
+        ['.codex/agents/worker.toml', (content) => content.replace(/^model[ \t]*=[^\r\n]*$/mu, 'model = ""'), 'role model invalid'],
         ['.codex/agents/worker.toml', (content) => content.replace('model_reasoning_effort = "medium"', 'model_reasoning_effort = "ultra"'), 'role effort unsupported'],
         ['.codex/agents/reviewer.toml', (content) => content.replace('sandbox_mode = "read-only"', 'sandbox_mode = "danger-full-access"'), 'role sandbox unsupported'],
         ['.codex/agents/worker.toml', (content) => `${content}\napproval_policy = "never"\n`, 'role keys unsupported'],

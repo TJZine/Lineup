@@ -14,6 +14,23 @@ const saved = createBaseChannel({ id: 'saved', number: 8, name: 'Saved', content
 }, playbackMode: 'random', shuffleSeed: 44, phaseSeed: 45, scheduleAnchorMode: 'fixed', startTimeAnchor: 1234 });
 
 describe('ChannelStudioDraft', () => {
+    it.each([
+        [false, false], [false, true], [true, false], [true, true],
+    ])('preserves skip flags %s and %s across create, unrelated edit and reload', (skipIntros, skipCredits) => {
+        const authoring = new ChannelAuthoringService({ generateId: (): string => 'saved-skip', now: (): number => 9100 });
+        const created = ChannelStudioDraft.open({ kind: 'create' }, [], base, 9000, 'preview-id');
+        expect(created.toCreateInput()).toEqual(expect.objectContaining({ skipIntros: false, skipCredits: false }));
+        created.change({ contentSource: manual, skipIntros, skipCredits });
+        const persisted = authoring.createChannel(created.toCreateInput(), []);
+        const editing = ChannelStudioDraft.open({ kind: 'inspect', channelId: persisted.id, expectedBase: base },
+            [persisted], base, 9200, 'next-id');
+        editing.change({ description: 'Unrelated description' });
+        const updated = authoring.updateChannel(persisted, editing.toUpdateInput(), []);
+        const reloaded = ChannelStudioDraft.open({ kind: 'inspect', channelId: updated.id, expectedBase: base },
+            [updated], base, 9300, 'next-id');
+        expect(reloaded.channel).toEqual(expect.objectContaining({ skipIntros, skipCredits, description: 'Unrelated description' }));
+    });
+
     it('reopens every authored nested source, mode, seed and anchor without flattening', () => {
         const draft = ChannelStudioDraft.open({ kind: 'inspect', channelId: 'saved', expectedBase: base }, [saved], base, 9000, 'prospective');
         expect(draft.kind).toBe('edit');

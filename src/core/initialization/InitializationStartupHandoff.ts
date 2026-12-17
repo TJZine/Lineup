@@ -57,6 +57,13 @@ export class InitializationStartupHandoff {
         });
     }
 
+    hasCurrentSelection(): boolean {
+        for (const authority of this._selectedAuthorities) {
+            if (authority.supersededBy === null) return true;
+        }
+        return false;
+    }
+
     beginSelectedServerLineage(): InitializationSelectedServerLineage {
         const controller = new AbortController();
         let authority!: SelectedAuthority;

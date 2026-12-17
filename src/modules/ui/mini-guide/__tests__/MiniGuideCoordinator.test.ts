@@ -67,7 +67,6 @@ const makeResolvedContent = (channelId: string): ResolvedChannelContent => ({
         makeItem(`${channelId}-Next`, 60_000, 1),
     ],
     totalDurationMs: 120_000,
-    orderedItems: [],
 });
 
 const makeProgram = (title: string): ScheduledProgram => ({

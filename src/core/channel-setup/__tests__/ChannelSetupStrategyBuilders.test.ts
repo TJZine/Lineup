@@ -1,15 +1,5 @@
-import {
-    buildChannelSetupStrategyBuckets,
-    buildChannelSetupStrategyBucketsCooperatively,
-} from '../planning/ChannelSetupStrategyBuilders';
-import {
-    buildChannelSetupPlan,
-    buildChannelSetupPlanCooperatively,
-} from '../planning/ChannelSetupPlanner';
-import {
-    createPeopleIndexFromItems,
-    createPeopleSeriesIndexFromEpisodes,
-} from '../planning/ChannelSetupPeopleSeriesIndex';
+import { buildChannelSetupStrategyBucketsCooperatively } from '../planning/ChannelSetupStrategyBuilders';
+import { buildChannelSetupPlanCooperatively } from '../planning/ChannelSetupPlanner';
 import type { ChannelSetupConfig } from '../types';
 import type {
     PlexCollection,
@@ -19,6 +9,19 @@ import type {
     PlexTagDirectoryItem,
 } from '../../../modules/plex/library';
 import type { LibraryContentSource } from '../../../modules/scheduler/channel-manager';
+import {
+    createPeopleIndexFromItemsCooperatively,
+} from '../planning/ChannelSetupPeopleSeriesIndex';
+
+const noCheckpoint = async (): Promise<void> => undefined;
+const bucketsForTest = (
+    input: Parameters<typeof buildChannelSetupStrategyBucketsCooperatively>[0]
+): ReturnType<typeof buildChannelSetupStrategyBucketsCooperatively> =>
+    buildChannelSetupStrategyBucketsCooperatively(input, noCheckpoint);
+const peopleIndexForTest = (
+    library: PlexLibrarySection, items: readonly PlexMediaItem[]
+): ReturnType<typeof createPeopleIndexFromItemsCooperatively> =>
+    createPeopleIndexFromItemsCooperatively(library, items, noCheckpoint);
 
 const createConfig = (overrides: Partial<ChannelSetupConfig> = {}): ChannelSetupConfig => ({
     serverId: 'server-1',
@@ -123,8 +126,8 @@ const createMovie = (
 });
 
 describe('ChannelSetupStrategyBuilders', () => {
-    it('accounts for playlist candidates before and after min-items filtering', () => {
-        const result = buildChannelSetupStrategyBuckets({
+    it('accounts for playlist candidates before and after min-items filtering', async () => {
+        const result = await bucketsForTest({
             config: createConfig(),
             selectedLibraries: [createLibrary()],
             playlists: [
@@ -159,8 +162,8 @@ describe('ChannelSetupStrategyBuilders', () => {
         ]);
     });
 
-    it('keeps disabled strategy buckets empty without counting candidates', () => {
-        const result = buildChannelSetupStrategyBuckets({
+    it('keeps disabled strategy buckets empty without counting candidates', async () => {
+        const result = await bucketsForTest({
             config: createConfig({
                 strategyConfig: {
                     ...createConfig().strategyConfig,
@@ -190,8 +193,8 @@ describe('ChannelSetupStrategyBuilders', () => {
         expect(result.skipped).toBe(0);
     });
 
-    it('uses cross-library scope to build one mixed bucket per shared facet', () => {
-        const result = buildChannelSetupStrategyBuckets({
+    it('uses cross-library scope to build one mixed bucket per shared facet', async () => {
+        const result = await bucketsForTest({
             config: createConfig({
                 selectedLibraryIds: ['lib-1', 'lib-2'],
                 strategyConfig: {
@@ -240,7 +243,7 @@ describe('ChannelSetupStrategyBuilders', () => {
         expect(result.skipped).toBe(0);
     });
 
-    it('uses stable Plex tag keys for per-library genre and director shuffle seeds', () => {
+    it('uses stable Plex tag keys for per-library genre and director shuffle seeds', async () => {
         const seedFor = jest.fn((value: string) => {
             const seeds: Record<string, number> = {
                 'genre:lib-1:genre-action': 101,
@@ -249,7 +252,7 @@ describe('ChannelSetupStrategyBuilders', () => {
             return seeds[value] ?? 0;
         });
 
-        const result = buildChannelSetupStrategyBuckets({
+        const result = await bucketsForTest({
             config: createConfig({
                 strategyConfig: {
                     ...createConfig().strategyConfig,
@@ -281,8 +284,8 @@ describe('ChannelSetupStrategyBuilders', () => {
         expect(result.strategyBuckets.directors[0]?.shuffleSeed).toBe(202);
     });
 
-    it('builds mixed enabled strategy buckets with per-library and global metadata intact', () => {
-        const result = buildChannelSetupStrategyBuckets({
+    it('builds mixed enabled strategy buckets with per-library and global metadata intact', async () => {
+        const result = await bucketsForTest({
             config: createConfig({
                 strategyConfig: {
                     ...createConfig().strategyConfig,
@@ -378,8 +381,8 @@ describe('ChannelSetupStrategyBuilders', () => {
         }
     });
 
-    it('includes the source library title in per-library actor and studio channel names', () => {
-        const result = buildChannelSetupStrategyBuckets({
+    it('includes the source library title in per-library actor and studio channel names', async () => {
+        const result = await bucketsForTest({
             config: createConfig({
                 selectedLibraryIds: ['lib-1', 'lib-2'],
                 strategyConfig: {
@@ -420,9 +423,9 @@ describe('ChannelSetupStrategyBuilders', () => {
         ]);
     });
 
-    it('requires TV people to satisfy episode count and distinct series breadth', () => {
+    it('requires TV people to satisfy episode count and distinct series breadth', async () => {
         const tvLibrary = createLibrary({ id: 'tv-1', title: 'TV', type: 'show' });
-        const peopleSeriesIndex = createPeopleSeriesIndexFromEpisodes(tvLibrary, [
+        const peopleSeriesIndex = await peopleIndexForTest(tvLibrary, [
             createEpisode('qualified-1', 'show-a', { actors: ['Alex Actor'], directors: ['Dana Director'] }),
             createEpisode('qualified-2', 'show-b', { actors: ['Alex Actor'], directors: ['Dana Director'] }),
             createEpisode('qualified-3', 'show-c', { actors: ['Alex Actor'], directors: ['Dana Director'] }),
@@ -436,7 +439,7 @@ describe('ChannelSetupStrategyBuilders', () => {
             createEpisode('below-min-3', 'show-c', { actors: ['Below Min Actor'], directors: ['Below Min Director'] }),
         ]);
 
-        const result = buildChannelSetupStrategyBuckets({
+        const result = await bucketsForTest({
             config: createConfig({
                 selectedLibraryIds: ['tv-1'],
                 strategyConfig: {
@@ -476,7 +479,7 @@ describe('ChannelSetupStrategyBuilders', () => {
 
     it('orders null-count TV actors by derived index count before applying the channel cap', async () => {
         const tvLibrary = createLibrary({ id: 'tv-1', title: 'TV', type: 'show' });
-        const peopleSeriesIndex = createPeopleSeriesIndexFromEpisodes(tvLibrary, [
+        const peopleSeriesIndex = await peopleIndexForTest(tvLibrary, [
             createEpisode('zed-1', 'zed-series-1', { actors: ['Zed Actor'] }),
             createEpisode('zed-2', 'zed-series-2', { actors: ['Zed Actor'] }),
             createEpisode('zed-3', 'zed-series-3', { actors: ['Zed Actor'] }),
@@ -521,13 +524,6 @@ describe('ChannelSetupStrategyBuilders', () => {
             seedFor: (value: string): number => value.length,
         };
 
-        const syncResult = buildChannelSetupStrategyBuckets(input);
-        expect(syncResult.strategyBuckets.actors.map((channel) => channel.name)).toEqual([
-            'Zed Actor - TV',
-            'Alpha Actor - TV',
-            'Beta Actor - TV',
-        ]);
-
         const cooperativeResult = await buildChannelSetupStrategyBucketsCooperatively(
             input,
             async (): Promise<void> => undefined
@@ -539,10 +535,6 @@ describe('ChannelSetupStrategyBuilders', () => {
         ]);
 
         const planInput = { ...input, warnings: [] };
-        const syncPlan = buildChannelSetupPlan(planInput);
-        expect(syncPlan.reachedMaxChannels).toBe(true);
-        expect(syncPlan.pendingChannels.map((channel) => channel.name)).toEqual(['Zed Actor - TV']);
-
         const cooperativePlan = await buildChannelSetupPlanCooperatively(
             planInput,
             async (): Promise<void> => undefined
@@ -553,7 +545,7 @@ describe('ChannelSetupStrategyBuilders', () => {
 
     it('orders null-count TV directors by derived index count before applying the channel cap', async () => {
         const tvLibrary = createLibrary({ id: 'tv-1', title: 'TV', type: 'show' });
-        const peopleSeriesIndex = createPeopleSeriesIndexFromEpisodes(tvLibrary, [
+        const peopleSeriesIndex = await peopleIndexForTest(tvLibrary, [
             createEpisode('zed-1', 'zed-series-1', { directors: ['Zed Director'] }),
             createEpisode('zed-2', 'zed-series-2', { directors: ['Zed Director'] }),
             createEpisode('zed-3', 'zed-series-3', { directors: ['Zed Director'] }),
@@ -597,13 +589,6 @@ describe('ChannelSetupStrategyBuilders', () => {
             seedFor: (value: string): number => value.length,
         };
 
-        const syncResult = buildChannelSetupStrategyBuckets(input);
-        expect(syncResult.strategyBuckets.directors.map((channel) => channel.name)).toEqual([
-            'TV - Zed Director',
-            'TV - Alpha Director',
-            'TV - Beta Director',
-        ]);
-
         const cooperativeResult = await buildChannelSetupStrategyBucketsCooperatively(
             input,
             async (): Promise<void> => undefined
@@ -615,10 +600,6 @@ describe('ChannelSetupStrategyBuilders', () => {
         ]);
 
         const planInput = { ...input, warnings: [] };
-        const syncPlan = buildChannelSetupPlan(planInput);
-        expect(syncPlan.reachedMaxChannels).toBe(true);
-        expect(syncPlan.pendingChannels.map((channel) => channel.name)).toEqual(['TV - Zed Director']);
-
         const cooperativePlan = await buildChannelSetupPlanCooperatively(
             planInput,
             async (): Promise<void> => undefined
@@ -627,8 +608,8 @@ describe('ChannelSetupStrategyBuilders', () => {
         expect(cooperativePlan.pendingChannels.map((channel) => channel.name)).toEqual(['TV - Zed Director']);
     });
 
-    it('keeps movie people eligible by movie item count without a TV index', () => {
-        const result = buildChannelSetupStrategyBuckets({
+    it('keeps movie people eligible by movie item count without a TV index', async () => {
+        const result = await bucketsForTest({
             config: createConfig({
                 strategyConfig: {
                     ...createConfig().strategyConfig,
@@ -657,9 +638,9 @@ describe('ChannelSetupStrategyBuilders', () => {
         expect(result.strategyBuckets.directors).toHaveLength(1);
     });
 
-    it('uses derived movie people counts for exact filtering and count-first ordering in sync and cooperative plans', async () => {
+    it('uses derived movie people counts for exact filtering and count-first ordering', async () => {
         const movieLibrary = createLibrary();
-        const movieIndex = createPeopleIndexFromItems(movieLibrary, [
+        const movieIndex = await peopleIndexForTest(movieLibrary, [
             createMovie('above-1', { actors: ['Zed Above'], directors: ['Zed Director'] }),
             createMovie('above-2', { actors: ['Zed Above'], directors: ['Zed Director'] }),
             createMovie('above-3', { actors: ['Zed Above'], directors: ['Zed Director'] }),
@@ -705,22 +686,20 @@ describe('ChannelSetupStrategyBuilders', () => {
             seedFor: (value: string): number => value.length,
         };
 
-        const syncBuckets = buildChannelSetupStrategyBuckets(input);
         const cooperativeBuckets = await buildChannelSetupStrategyBucketsCooperatively(
             input,
             async (): Promise<void> => undefined
         );
-        expect(syncBuckets.strategyBuckets.actors.map((channel) => channel.name)).toEqual([
+        expect(cooperativeBuckets.strategyBuckets.actors.map((channel) => channel.name)).toEqual([
             'Zed Above - Movies',
             'Alpha Equal - Movies',
         ]);
-        expect(syncBuckets.strategyBuckets.directors.map((channel) => channel.name)).toEqual([
+        expect(cooperativeBuckets.strategyBuckets.directors.map((channel) => channel.name)).toEqual([
             'Movies - Zed Director',
             'Movies - Alpha Director',
         ]);
-        expect(cooperativeBuckets).toEqual(syncBuckets);
-        expect(syncBuckets.candidatesBeforeMinItems).toMatchObject({ actors: 4, directors: 3 });
-        expect(syncBuckets.candidatesAfterMinItems).toMatchObject({ actors: 2, directors: 2 });
+        expect(cooperativeBuckets.candidatesBeforeMinItems).toMatchObject({ actors: 4, directors: 3 });
+        expect(cooperativeBuckets.candidatesAfterMinItems).toMatchObject({ actors: 2, directors: 2 });
 
         const actorOnlyInput = {
             ...input,
@@ -733,21 +712,19 @@ describe('ChannelSetupStrategyBuilders', () => {
             },
             directorsByLibraryId: new Map<string, PlexTagDirectoryItem[]>(),
         };
-        const syncPlan = buildChannelSetupPlan({ ...actorOnlyInput, warnings: [] });
         const cooperativePlan = await buildChannelSetupPlanCooperatively(
             { ...actorOnlyInput, warnings: [] },
             async (): Promise<void> => undefined
         );
-        expect(syncPlan.pendingChannels.map((channel) => channel.name)).toEqual(['Zed Above - Movies']);
-        expect(cooperativePlan).toEqual(syncPlan);
+        expect(cooperativePlan.pendingChannels.map((channel) => channel.name)).toEqual(['Zed Above - Movies']);
     });
 
-    it('preserves a known movie tag count when a shared people scan has no matching metadata', () => {
+    it('preserves a known movie tag count when a shared people scan has no matching metadata', async () => {
         const movieLibrary = createLibrary();
-        const movieIndex = createPeopleIndexFromItems(movieLibrary, [
+        const movieIndex = await peopleIndexForTest(movieLibrary, [
             createMovie('movie-1', { directors: ['Indexed Director'] }),
         ]);
-        const result = buildChannelSetupStrategyBuckets({
+        const result = await bucketsForTest({
             config: createConfig({
                 strategyConfig: {
                     ...createConfig().strategyConfig,
@@ -803,39 +780,37 @@ describe('ChannelSetupStrategyBuilders', () => {
             minItems: 5,
             seedFor: (value: string): number => value.length,
         };
-        const syncResult = buildChannelSetupStrategyBuckets(input);
         const cooperativeResult = await buildChannelSetupStrategyBucketsCooperatively(
             input,
             async (): Promise<void> => undefined
         );
 
-        expect(syncResult.strategyBuckets.actors).toHaveLength(1);
-        expect(syncResult.strategyBuckets.actors[0]?.contentSource).toMatchObject({
+        expect(cooperativeResult.strategyBuckets.actors).toHaveLength(1);
+        expect(cooperativeResult.strategyBuckets.actors[0]?.contentSource).toMatchObject({
             type: 'mixed',
             sources: [expect.objectContaining({ libraryId: 'movie-known' })],
         });
-        expect(cooperativeResult).toEqual(syncResult);
     });
 
-    it('keeps cross-library people sources library-scoped when TV breadth fails', () => {
+    it('keeps cross-library people sources library-scoped when TV breadth fails', async () => {
         const movieLibrary = createLibrary({ id: 'movie-1', title: 'Movies', type: 'movie' });
         const eligibleTvLibrary = createLibrary({ id: 'tv-1', title: 'Good TV', type: 'show' });
         const rejectedTvLibrary = createLibrary({ id: 'tv-2', title: 'Thin TV', type: 'show' });
-        const eligibleIndex = createPeopleSeriesIndexFromEpisodes(eligibleTvLibrary, [
+        const eligibleIndex = await peopleIndexForTest(eligibleTvLibrary, [
             createEpisode('tv-good-1', 'show-a', { actors: ['Shared Person'], directors: ['Shared Director'] }),
             createEpisode('tv-good-2', 'show-b', { actors: ['Shared Person'], directors: ['Shared Director'] }),
             createEpisode('tv-good-3', 'show-c', { actors: ['Shared Person'], directors: ['Shared Director'] }),
             createEpisode('tv-good-4', 'show-c', { actors: ['Shared Person'], directors: ['Shared Director'] }),
             createEpisode('tv-good-5', 'show-c', { actors: ['Shared Person'], directors: ['Shared Director'] }),
         ]);
-        const rejectedIndex = createPeopleSeriesIndexFromEpisodes(rejectedTvLibrary, [
+        const rejectedIndex = await peopleIndexForTest(rejectedTvLibrary, [
             createEpisode('tv-thin-1', 'show-a', { actors: ['Shared Person'], directors: ['Shared Director'] }),
             createEpisode('tv-thin-2', 'show-a', { actors: ['Shared Person'], directors: ['Shared Director'] }),
             createEpisode('tv-thin-3', 'show-a', { actors: ['Shared Person'], directors: ['Shared Director'] }),
             createEpisode('tv-thin-4', 'show-a', { actors: ['Shared Person'], directors: ['Shared Director'] }),
             createEpisode('tv-thin-5', 'show-a', { actors: ['Shared Person'], directors: ['Shared Director'] }),
         ]);
-        const movieIndex = createPeopleIndexFromItems(movieLibrary, Array.from(
+        const movieIndex = await peopleIndexForTest(movieLibrary, Array.from(
             { length: 5 },
             (_, index) => createMovie(`movie-${index}`, {
                 actors: ['Shared Person'],
@@ -843,7 +818,7 @@ describe('ChannelSetupStrategyBuilders', () => {
             })
         ));
 
-        const result = buildChannelSetupStrategyBuckets({
+        const result = await bucketsForTest({
             config: createConfig({
                 selectedLibraryIds: ['movie-1', 'tv-1', 'tv-2'],
                 strategyConfig: {
@@ -909,11 +884,11 @@ describe('ChannelSetupStrategyBuilders', () => {
         expect(directorSourceLibraryIds).not.toContain('tv-2');
     });
 
-    it('aggregates cross-library movie people counts before applying the item floor', () => {
+    it('aggregates cross-library movie people counts before applying the item floor', async () => {
         const movieLibraryA = createLibrary({ id: 'movie-1', title: 'Movies A', type: 'movie' });
         const movieLibraryB = createLibrary({ id: 'movie-2', title: 'Movies B', type: 'movie' });
 
-        const result = buildChannelSetupStrategyBuckets({
+        const result = await bucketsForTest({
             config: createConfig({
                 selectedLibraryIds: ['movie-1', 'movie-2'],
                 strategyConfig: {

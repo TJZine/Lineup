@@ -59,8 +59,6 @@ const createSnapshot = (selectedLibraryIds = new Set(['movies'])): ChannelSetupS
     previewStatus: 'idle',
     review: null,
     reviewError: null,
-    previewDeltas: {},
-    previewDeltaExpiresAtMs: 0,
     recordApplied: false,
     setupContext: 'unknown',
 });

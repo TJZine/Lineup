@@ -286,8 +286,6 @@ export interface ResolvedChannelContent {
     /** All resolved items */
     items: ResolvedContentItem[];
     totalDurationMs: number;
-    /** Items after shuffle/sort applied */
-    orderedItems: ResolvedContentItem[];
     /** Whether this content came from cache */
     fromCache?: boolean;
     /** Whether cached content is stale */

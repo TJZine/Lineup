@@ -11,11 +11,8 @@ export function createRefreshMetrics(): RefreshMetrics {
         immediateReadyChannelIds: new Set<string>(),
         immediateFastReadyChannelIds: new Set<string>(),
         backgroundLoadedChannelIds: new Set<string>(),
-        backgroundFastReadyChannelIds: new Set<string>(),
         visibleReadyChannelIds: new Set<string>(),
         visibleUnavailableChannelIds: new Set<string>(),
-        immediateLoadedCount: 0,
-        backgroundLoadedCount: 0,
         failedChannelCount: 0,
         firstVisibleScheduleReadyMs: null,
         allVisibleRowsSettledMs: null,
@@ -68,7 +65,6 @@ export function markFastReadyChannel(
     phase: RefreshPhase
 ): void {
     if (phase === 'background') {
-        metrics.backgroundFastReadyChannelIds.add(channelId);
         return;
     }
 

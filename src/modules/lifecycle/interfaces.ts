@@ -2,7 +2,6 @@ import type {
     AppPhase,
     AppError,
     AppLifecycleState,
-    MemoryUsage,
     LifecycleCallback,
     LifecycleEventMap,
 } from './types';
@@ -14,12 +13,6 @@ export interface IAppLifecycle {
 
     shutdown(): Promise<void>;
 
-    /**
-     * Resolves when the latest debounced lifecycle state save flushes.
-     * Rejects with the error thrown by LifecycleStateStore.save(), such as QuotaExceededError.
-     */
-    saveState(): Promise<void>;
-
     onPause(callback: LifecycleCallback): IDisposable;
 
     onResume(callback: LifecycleCallback): IDisposable;
@@ -28,13 +21,6 @@ export interface IAppLifecycle {
 
     /** Uses navigator.onLine for quick access. */
     isNetworkAvailable(): boolean;
-
-    checkNetworkStatus(): Promise<boolean>;
-
-    /** Uses performance.memory when available (for example Chrome/webOS). */
-    getMemoryUsage(): MemoryUsage;
-
-    performMemoryCleanup(): void;
 
     getPhase(): AppPhase;
 

@@ -78,8 +78,6 @@
 
 ## Follow-Up
 
-## Tracked Summary Path
+## Optional summary
 
-- Use a repo-relative path to the tracked baseline summary markdown file (preferred format).
-- Example: `docs/agentic/evals/baseline-summaries/2026-03-07-manual-baseline.md`
-- Use `none` only when no tracked summary was intentionally created for this run.
+Link a durable decision or summary if the run produced one. Otherwise use `none`.

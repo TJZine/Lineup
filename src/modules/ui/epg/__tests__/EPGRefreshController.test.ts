@@ -58,7 +58,6 @@ const makeResolvedContent = (
     resolvedAt: Date.now(),
     items,
     totalDurationMs: items.reduce((total, item) => total + item.durationMs, 0),
-    orderedItems: [...items],
 });
 
 const makeScheduleWindow = (ratingKey: string): ScheduleWindow => ({

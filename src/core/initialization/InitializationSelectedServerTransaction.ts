@@ -1,7 +1,7 @@
 import {
     isPlexAuthOperationSupersededError,
     isPlexAuthRecoverable,
-    type IPlexAuth,
+    type PlexAuthValidationGuard,
 } from '../../modules/plex/auth';
 import type { INavigationManager } from '../../modules/navigation';
 import type { IChannelManager } from '../../modules/scheduler/channel-manager';
@@ -17,6 +17,8 @@ export type SelectedServerInitializationResult =
     | { kind: 'failed'; error: unknown };
 
 export interface SelectedServerInitializationRequest {
+    /** Forward selections validate before mutation. Rollback must obtain fresh authority. */
+    authGuard: PlexAuthValidationGuard;
     publishRestorePhase?(phase: 'server' | 'read-lineup' | 'prepare-guide'): void;
     publishRestoreLoad?(outcome: ChannelLoadOutcome): void;
     signal: AbortSignal;
@@ -26,7 +28,6 @@ export interface SelectedServerInitializationRequest {
 }
 
 export interface InitializationSelectedServerTransactionDeps {
-    getPlexAuth(): Pick<IPlexAuth, 'validateStoredCredentials'> | null;
     isSelectedServerConnected(): boolean;
     initializePlaybackRuntime(signal: AbortSignal): Promise<void>;
     initializeEpg(signal: AbortSignal): Promise<void>;
@@ -50,20 +51,13 @@ export class InitializationSelectedServerTransaction {
         let establishedEventWiring = false;
         try {
             request.assertCurrent();
-            const plexAuth = this._deps.getPlexAuth();
-            if (!plexAuth) return { kind: 'stopped', reason: 'auth_required' };
-            const auth = await plexAuth.validateStoredCredentials({ signal: request.signal });
-            request.assertCurrent();
-            auth.guard.assertCurrent();
-            if (auth.kind !== 'active_valid') {
-                return { kind: 'stopped', reason: 'auth_required' };
-            }
+            request.authGuard.assertCurrent();
             request.publishRestorePhase?.('server');
             if (!this._deps.isSelectedServerConnected()) {
                 return { kind: 'stopped', reason: 'server_unavailable' };
             }
 
-            let validity = createStartupPassValidity(undefined, auth.guard, {
+            let validity = createStartupPassValidity(undefined, request.authGuard, {
                 signal: request.signal,
                 assertCurrent: request.assertCurrent,
             });
@@ -90,7 +84,7 @@ export class InitializationSelectedServerTransaction {
                 validity.dispose();
                 validity = createStartupPassValidity(
                     undefined,
-                    auth.guard,
+                    request.authGuard,
                     request.commitOperation
                 );
                 validity.assertCurrent();

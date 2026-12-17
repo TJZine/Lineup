@@ -91,9 +91,7 @@ import { ProfileSwitchCleanupController } from './controllers/ProfileSwitchClean
 import { PlaybackRuntimeController } from './priority-one/PlaybackRuntimeController';
 import type { ActiveMediaIdentity, SavedChannelEffect } from '../channel-authoring-runtime/ChannelAuthoringRuntimeContracts';
 import { ChannelAuthoringRuntimeEffects } from '../channel-authoring-runtime/ChannelAuthoringRuntimeEffects';
-import type {
-    OrchestratorServerSelectionResult,
-} from '../server-selection/ServerSelectionTypes';
+import type { ServerSelectionResult } from '../../shared/serverSelection';
 import { clearIdentityScopedRuntimeState } from './runtime/clearIdentityScopedRuntimeState';
 import { buildPlexResourceUrlSafely } from './runtime/buildPlexResourceUrlSafely';
 import type {
@@ -462,6 +460,7 @@ export class AppOrchestrator {
             platformServices: this._platformServices,
             debugOverridesStore: this._debugOverridesStore,
             developerSettingsStore: this._developerSettingsStore,
+            captureRetryPermission: () => this._playbackRuntimeController?.captureNativeRetryPermission() ?? null,
             onSleepTimerTick: (): void => {
                 // Sleep timer countdown is independent of playback time updates; only refresh OSD if visible.
                 this._playerOsdCoordinator?.refreshIfVisible();
@@ -1204,19 +1203,22 @@ export class AppOrchestrator {
             });
         }
         await this._plexAuth.clearCredentials();
+        let cleanupFailure: { error: unknown } | null = null;
         try {
-            try {
-                this._plexDiscovery?.clearSelection();
-            } catch (error) {
-                if (!isPlexDiscoverySelectionSupersededError(error)) throw error;
-            }
+            this._plexDiscovery?.clearSelection();
+        } catch (error) {
+            if (!isPlexDiscoverySelectionSupersededError(error)) cleanupFailure = { error };
         } finally {
             this._clearIdentityScopedRuntimeState({ stopPlayback: true });
             this._navigation?.resetToAuth();
         }
-        await this._configureChannelManagerStorageForSelectedServer();
-        if (this._initCoordinator) {
-            await this._initCoordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_AUTH_CHANGE);
+        try {
+            await this._configureChannelManagerStorageForSelectedServer();
+            if (this._initCoordinator) {
+                await this._initCoordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_AUTH_CHANGE);
+            }
+        } finally {
+            if (cleanupFailure) throw cleanupFailure.error;
         }
     }
 
@@ -1239,7 +1241,7 @@ export class AppOrchestrator {
 
     async selectServer(serverId: string, options?: {
         signal?: AbortSignal | null;
-    }): Promise<OrchestratorServerSelectionResult> {
+    }): Promise<ServerSelectionResult> {
         this._supportReport.record({ code: 'server-switch', at: Date.now(), outcome: 'started' });
         try {
             const result = await this._serverSelectionRuntime.selectServer(serverId, options);

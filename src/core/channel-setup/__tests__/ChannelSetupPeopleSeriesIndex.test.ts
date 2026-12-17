@@ -1,11 +1,14 @@
 import type { PlexLibrarySection, PlexMediaItem } from '../../../modules/plex/library';
 import {
-    createPeopleIndexFromItems,
     createPeopleIndexFromItemsCooperatively,
-    createPeopleSeriesIndexFromEpisodes,
-    createPeopleSeriesIndexFromEpisodesCooperatively,
 } from '../planning/ChannelSetupPeopleSeriesIndex';
 import { yieldForChannelSetupPlanning } from '../planning/ChannelSetupPlanningCheckpoint';
+
+const noCheckpoint = async (): Promise<void> => undefined;
+const peopleIndexForTest = (
+    library: PlexLibrarySection, items: readonly PlexMediaItem[]
+): ReturnType<typeof createPeopleIndexFromItemsCooperatively> =>
+    createPeopleIndexFromItemsCooperatively(library, items, noCheckpoint);
 
 const library: PlexLibrarySection = {
     id: 'shows',
@@ -75,24 +78,29 @@ describe('ChannelSetupPeopleSeriesIndex cooperative planning', () => {
 
     it('checkpoints within one large episode scan and preserves the exact frozen index', async () => {
         const episodes = createEpisodes(1024);
-        const expected = createPeopleSeriesIndexFromEpisodes(library, episodes);
         const checkpoint = jest.fn(async (): Promise<void> => undefined);
 
-        const actual = await createPeopleSeriesIndexFromEpisodesCooperatively(
+        const actual = await createPeopleIndexFromItemsCooperatively(
             library,
             episodes,
             checkpoint
         );
 
         expect(checkpoint.mock.calls.length).toBeGreaterThan(20);
-        expect(actual).toEqual(expected);
+        expect(actual.actorsByName.size).toBe(1024);
+        expect(actual.actorsByName.get('actor 0')).toEqual({
+            title: 'Actor 0', episodeCount: 1, distinctSeriesCount: 1,
+        });
+        expect(actual.directorsByName.get('director 1023')).toEqual({
+            title: 'Director 1023', episodeCount: 1, distinctSeriesCount: 1,
+        });
         expect(Object.isFrozen(actual.actorsByName.get('actor 0'))).toBe(true);
     });
 
     it('lets abort stop a single large episode scan at an internal iteration checkpoint', async () => {
         jest.useFakeTimers();
         const abortController = new AbortController();
-        const pending = createPeopleSeriesIndexFromEpisodesCooperatively(
+        const pending = createPeopleIndexFromItemsCooperatively(
             library,
             createEpisodes(1024),
             () => yieldForChannelSetupPlanning(abortController.signal)
@@ -104,7 +112,7 @@ describe('ChannelSetupPeopleSeriesIndex cooperative planning', () => {
         await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
     });
 
-    it('counts each movie once per normalized person and keeps sync/cooperative results identical', async () => {
+    it('counts each movie once per normalized person', async () => {
         const movies = [
             createMovie('movie-1', {
                 actors: [' Alex Actor ', 'alex actor', ''],
@@ -115,7 +123,6 @@ describe('ChannelSetupPeopleSeriesIndex cooperative planning', () => {
                 directors: ['Dana Director', 'Other Director'],
             }),
         ];
-        const expected = createPeopleIndexFromItems(movieLibrary, movies);
 
         const actual = await createPeopleIndexFromItemsCooperatively(
             movieLibrary,
@@ -123,7 +130,6 @@ describe('ChannelSetupPeopleSeriesIndex cooperative planning', () => {
             async (): Promise<void> => undefined
         );
 
-        expect(actual).toEqual(expected);
         expect(actual.actorsByName.get('alex actor')).toEqual({
             title: 'Alex Actor',
             episodeCount: 2,
@@ -132,12 +138,12 @@ describe('ChannelSetupPeopleSeriesIndex cooperative planning', () => {
         expect(actual.directorsByName.get('dana director')?.episodeCount).toBe(2);
     });
 
-    it('ignores missing and malformed movie people metadata without creating entries', () => {
+    it('ignores missing and malformed movie people metadata without creating entries', async () => {
         const malformed = createMovie('movie-1', {
             actors: [null, undefined, 42, '  '] as unknown as string[],
         });
 
-        const index = createPeopleIndexFromItems(movieLibrary, [malformed]);
+        const index = await peopleIndexForTest(movieLibrary, [malformed]);
 
         expect(index.actorsByName.size).toBe(0);
         expect(index.directorsByName.size).toBe(0);

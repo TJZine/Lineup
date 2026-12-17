@@ -967,11 +967,16 @@ describe('ChannelSetupScreen', () => {
         });
     });
 
-    it('shows estimated generated and excluded summary from the preview owner', async () => {
+    it('shows capped estimates and hides the previous count while a changed limit loads', async () => {
         jest.useFakeTimers();
         const container = createBodyAppendedTestContainer();
 
-        const getSetupPreview = jest.fn().mockResolvedValue(DEFAULT_PREVIEW);
+        let resolvePreview: ((value: typeof DEFAULT_PREVIEW) => void) | undefined;
+        const getSetupPreview = jest.fn()
+            .mockResolvedValueOnce({ ...DEFAULT_PREVIEW, estimates: { ...DEFAULT_PREVIEW.estimates, total: 60 } })
+            .mockResolvedValueOnce({ ...DEFAULT_PREVIEW, estimates: { ...DEFAULT_PREVIEW.estimates, total: 50 },
+                reachedMaxChannels: true, excludedByLimit: 10 })
+            .mockImplementationOnce(() => new Promise<typeof DEFAULT_PREVIEW>((resolve) => { resolvePreview = resolve; }));
         const { workflowPort, screenPorts } = createSplitScreenPorts({
             getLibrariesForSetup: jest.fn().mockResolvedValue([makeLibrary({ id: 'movies' })]),
             getSetupPreview,
@@ -988,12 +993,31 @@ describe('ChannelSetupScreen', () => {
 
         expect(getSetupPreview).toHaveBeenCalledTimes(1);
         const footer = container.querySelector('.setup-configure-footer');
-        expect(footer?.querySelector('.setup-configure-footer-summary')?.textContent).toContain('estimated generated');
+        const summary = (): string | null | undefined => container.querySelector('.setup-configure-footer-summary')?.textContent;
+        expect(summary()).toBe('60 estimated generated · 0 estimated excluded by limit');
         expect(footer?.querySelector('.setup-configure-footer-actions #setup-next')).not.toBeNull();
         expect(container.querySelectorAll('.setup-configure-footer-summary')).toHaveLength(1);
         expect(container.querySelector('.screen-detail')?.textContent ?? '').not.toContain('estimated generated');
         expect(container.querySelector('.setup-preview-strip')).toBeNull();
         expect(container.querySelector('#setup-preview-toggle')).toBeNull();
+        clickButton(container, '#setup-category-limits');
+        clickButton(container, '#setup-max-channels');
+        clickButton(container, '#setup-dropdown-option-0');
+        jest.advanceTimersByTime(CHANNEL_SETUP_PREVIEW_DEBOUNCE_MS + 1);
+        await flushPromises();
+        expect(summary()).toBe('50 estimated generated · 10 estimated excluded by limit');
+
+        clickButton(container, '#setup-max-channels');
+        clickButton(container, '#setup-dropdown-option-1');
+        expect(summary()).not.toContain('50 estimated generated');
+        jest.advanceTimersByTime(CHANNEL_SETUP_PREVIEW_DEBOUNCE_MS + 1);
+        await flushPromises();
+        expect(summary()).toBe('Estimating generated channels…');
+        if (!resolvePreview) throw new Error('Expected pending preview');
+        resolvePreview({ ...DEFAULT_PREVIEW, estimates: { ...DEFAULT_PREVIEW.estimates, total: 60 } });
+        await flushPromises();
+        expect(summary()).toBe('60 estimated generated · 0 estimated excluded by limit');
+        screen.hide();
     });
 
     it('shows category activity dots only for strategy categories with enabled strategies', async () => {

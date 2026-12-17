@@ -25,6 +25,7 @@ describe('ChannelSetupSessionState', () => {
             },
             warnings: ['warn'],
             reachedMaxChannels: false,
+            excludedByLimit: 0,
         };
         state.previewError = 'preview failed';
         state.previewStatus = 'error';
@@ -36,8 +37,6 @@ describe('ChannelSetupSessionState', () => {
             },
         };
         state.reviewError = 'review failed';
-        state.previewDeltas = { total: 2 };
-        state.previewDeltaExpiresAtMs = 99;
         state.lastPreviewKey = 'preview-key';
         state.pendingPreviewKey = 'pending-preview-key';
         state.recordApplied = true;
@@ -59,8 +58,6 @@ describe('ChannelSetupSessionState', () => {
         expect(state.previewStatus).toBe('idle');
         expect(state.review).toBeNull();
         expect(state.reviewError).toBeNull();
-        expect(state.previewDeltas).toEqual({});
-        expect(state.previewDeltaExpiresAtMs).toBe(0);
         expect(state.lastPreviewKey).toBeNull();
         expect(state.pendingPreviewKey).toBeNull();
         expect(state.recordApplied).toBe(false);
@@ -93,6 +90,7 @@ describe('ChannelSetupSessionState', () => {
             },
             warnings: ['stale'],
             reachedMaxChannels: false,
+            excludedByLimit: 0,
         };
 
         const record: ChannelSetupRecord = {
@@ -248,6 +246,7 @@ describe('ChannelSetupSessionState', () => {
             },
             warnings: [],
             reachedMaxChannels: false,
+            excludedByLimit: 0,
         };
         expect(state.hasSettledPreviewForKey('stable-key')).toBe(true);
         expect(state.hasSettledPreviewForKey('other-key')).toBe(false);

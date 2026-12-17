@@ -4,8 +4,8 @@ This guide covers the practical setup for working on Lineup locally and, when ne
 
 ## Prerequisites
 
-- Node `>=22.12.0`
-- the repo-pinned Node version from `.nvmrc`
+- Node `>=22.13.0`
+- Recommended local version from `.nvmrc`
 - npm from the supported Node installation
 - for command-line packaging or TV deployment: `@webos-tools/cli@3.2.5`
 - alternatively for TV installation: a desktop installer such as webOS Dev Manager

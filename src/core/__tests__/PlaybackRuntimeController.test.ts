@@ -108,9 +108,6 @@ const makeSetup = (
         uiRuntime: {
             handleGlobalError: jest.fn(),
         },
-        saveLifecycleState: jest.fn<Promise<void>, []>(async () => {
-            callOrder.push('save-lifecycle-state');
-        }),
         reconcileSleepExpiration: jest.fn().mockReturnValue(false),
         stopPlayback: jest.fn(),
         hasSelectedChannel: jest.fn().mockReturnValue(true),
@@ -711,18 +708,16 @@ describe('PlaybackRuntimeController', () => {
         expect(typeof ready.lastReadyAtMs).toBe('number');
     });
 
-    it('handleLifecyclePause pauses playback, pauses scheduler sync, and then saves lifecycle state', async () => {
+    it('handleLifecyclePause pauses playback and scheduler sync', async () => {
         const { controller, deps, callOrder } = makeSetup();
 
         await controller.handleLifecyclePause();
 
         expect(deps.playback.pausePlayer).toHaveBeenCalledTimes(1);
         expect(deps.schedulerRuntime.pauseSchedulerSync).toHaveBeenCalledTimes(1);
-        expect(deps.saveLifecycleState).toHaveBeenCalledTimes(1);
         expect(callOrder).toEqual([
             'pause-player',
             'pause-scheduler',
-            'save-lifecycle-state',
         ]);
     });
 

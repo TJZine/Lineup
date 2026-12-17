@@ -38,7 +38,6 @@ export interface PlaybackRuntimeControllerDeps {
         PriorityOneUiRuntimePort,
         'handleGlobalError'
     >;
-    saveLifecycleState(): Promise<void>;
     reconcileSleepExpiration(): boolean;
     stopPlayback(): void;
     hasSelectedChannel(): boolean;
@@ -251,6 +250,12 @@ export class PlaybackRuntimeController {
             && this._intent === 'playing'
             && (this._pendingTuneChannelId === null
                 || this._deps.getScheduledChannelId() === this._pendingTuneChannelId);
+    }
+
+    public captureNativeRetryPermission(): (() => boolean) | null {
+        const admission = this.captureRecoveryAdmission();
+        if (admission === null || !this.canPlayForRecovery(admission)) return null;
+        return () => this.canPlayForRecovery(admission);
     }
 
     public isTuneAdmissionCurrent(generation: number): boolean {
@@ -500,7 +505,6 @@ export class PlaybackRuntimeController {
         this.acquireHold('lifecycle');
         ++this._resumeGeneration;
         this._deps.schedulerRuntime.pauseSchedulerSync();
-        await this._deps.saveLifecycleState();
     }
 
     public async handleLifecycleResume(): Promise<void> {

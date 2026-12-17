@@ -13,9 +13,7 @@ import type {
     ChannelSetupPreviewStatus,
 } from '../types';
 import {
-    buildChannelSetupPlan,
     buildChannelSetupPlanCooperatively,
-    buildChannelSetupPlanDiagnostics,
 } from './ChannelSetupPlanner';
 import {
 } from './ChannelSetupPlanningTypes';
@@ -54,7 +52,7 @@ type ChannelSetupLibraryAcquisition = ChannelSetupLibraryScope & {
 };
 
 export type ChannelSetupPlanBuildResult = {
-    plan: ReturnType<typeof buildChannelSetupPlan> | null;
+    plan: Awaited<ReturnType<typeof buildChannelSetupPlanCooperatively>> | null;
     warnings: string[];
     canceled: boolean;
     blockedMessage?: string;
@@ -190,6 +188,7 @@ export class ChannelSetupPlanningService {
                 estimates: this._emptyEstimates(),
                 warnings: [...planResult.warnings],
                 reachedMaxChannels: false,
+                excludedByLimit: 0,
                 ...(planResult.previewStatus ? { status: planResult.previewStatus } : {}),
                 ...(planResult.blockedMessage !== undefined ? { message: planResult.blockedMessage } : {}),
                 ...(planResult.failureReason ? { failureReason: planResult.failureReason } : {}),
@@ -199,6 +198,7 @@ export class ChannelSetupPlanningService {
             estimates: planResult.plan.estimates,
             warnings: planResult.plan.warnings,
             reachedMaxChannels: planResult.plan.reachedMaxChannels,
+            excludedByLimit: planResult.plan.excludedByLimit,
             status: 'ready',
         };
     }
@@ -232,7 +232,7 @@ export class ChannelSetupPlanningService {
             };
         }
 
-        const diagnostics = buildChannelSetupPlanDiagnostics({
+        const plan = await buildChannelSetupPlanCooperatively({
             config: normalizedConfig,
             libraries,
             playlists: snapshot.playlists,
@@ -245,13 +245,13 @@ export class ChannelSetupPlanningService {
             peopleSeriesIndexByLibraryId: snapshot.peopleSeriesIndexByLibraryId,
             warnings: snapshot.warnings,
             seedFor: (value: string): number => this._hashSeed(value),
-        });
+        }, () => yieldForChannelSetupPlanning(options?.signal ?? null), true);
 
         return {
             status: 'ready',
-            diagnostics,
-            warnings: [...snapshot.warnings],
-            reachedMaxChannels: diagnostics.lostToMaxChannels.total > 0,
+            diagnostics: plan.diagnostics!,
+            warnings: plan.warnings,
+            reachedMaxChannels: plan.reachedMaxChannels,
         };
     }
 
@@ -316,7 +316,7 @@ export class ChannelSetupPlanningService {
             };
         }
 
-        let plan: ReturnType<typeof buildChannelSetupPlan>;
+        let plan: Awaited<ReturnType<typeof buildChannelSetupPlanCooperatively>>;
         try {
             plan = await buildChannelSetupPlanCooperatively({
                 config,

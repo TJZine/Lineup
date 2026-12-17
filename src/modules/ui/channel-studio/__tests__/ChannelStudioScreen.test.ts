@@ -71,6 +71,24 @@ const edit = (container: HTMLElement, id: string, value: string): void => {
         new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 };
 
+it.each([[false, false], [false, true], [true, false], [true, true]])(
+    'shows unavailable skip settings without changing saved flags %s and %s', (skipIntros, skipCredits) => {
+        const app = harness(Promise.resolve([]), undefined, { ...saved, skipIntros, skipCredits });
+        app.screen.show({ kind: 'inspect', channelId: 'saved', expectedBase: { generation: 1, revision: 2 } });
+        for (const [id, label] of [['studio-skip-intros', 'Skip intros'], ['studio-skip-credits', 'Skip credits']]) {
+            const field = app.container.querySelector(`#${id}`);
+            expect(field?.children[0]?.textContent).toBe(label);
+            expect(field?.children[1]?.textContent).toBe('Unavailable');
+            expect(field?.querySelector('button, input, select, [tabindex]')).toBeNull();
+        }
+        edit(app.container, 'studio-description', 'Updated description');
+        expect(app.screen.session.draft?.toUpdateInput()).toEqual(expect.objectContaining({
+            description: 'Updated description', skipIntros, skipCredits,
+        }));
+        app.screen.hide(); app.container.remove();
+    },
+);
+
 it('discards only the pending recursive source on Back and keeps the saved draft source', () => {
     const app = harness();
     app.screen.show({ kind: 'inspect', channelId: 'saved', expectedBase: { generation: 1, revision: 2 } });

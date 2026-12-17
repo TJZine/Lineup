@@ -1,6 +1,5 @@
 import { ContentSelectionPolicy } from '../resolution/ContentSelectionPolicy';
 import type { ChannelConfig, ContentFilter, ResolvedContentItem } from '../contracts/types';
-import { shuffleWithSeed } from '../../shared/prng';
 
 describe('ContentSelectionPolicy', () => {
     const policy = new ContentSelectionPolicy();
@@ -67,37 +66,6 @@ describe('ContentSelectionPolicy', () => {
         delete legacy.includeSpecials;
         expect(policy.selectChannelItems(legacy, items)).toHaveLength(4);
         expect(policy.selectChannelItems({ ...block, playbackMode: 'shuffle' }, items)).toHaveLength(4);
-    });
-
-    it('uses the supplied seed for random playback ordering', () => {
-        const items = createItems();
-        const first = policy.applyPlaybackMode(items, 'random', 12_345);
-        const second = policy.applyPlaybackMode(items, 'random', 12_345);
-        const expected = shuffleWithSeed(items, 12_345).map((item) => item.ratingKey);
-
-        expect(first.map((item) => item.ratingKey)).toEqual(second.map((item) => item.ratingKey));
-        expect(first.map((item) => item.ratingKey)).toEqual(expected);
-        expect(first.map((item) => item.scheduledIndex)).toEqual([0, 1, 2]);
-    });
-
-    it('rejects unknown runtime playback modes', () => {
-        expect(() => policy.applyPlaybackMode(
-            createItems(),
-            'unexpected' as never,
-            12_345
-        )).toThrow('Unknown content playback mode: unexpected');
-    });
-
-    it.each(['shuffle', 'random'] as const)('keeps %s content order stable across Plex response permutations', (mode) => {
-        const items = createItems();
-        const expected = policy.applyPlaybackMode(items, mode, 73);
-        const reversed = [...items].reverse();
-        expect(policy.applyPlaybackMode(reversed, mode, 73)).toEqual(expected);
-        expect(reversed.map((item) => item.ratingKey)).toEqual(['3', '2', '1']);
-        expect(policy.applyPlaybackMode(items, 'sequential', 73).map((item) => item.ratingKey))
-            .toEqual(['1', '2', '3']);
-        expect(policy.applyPlaybackMode(reversed, 'sequential', 73).map((item) => item.ratingKey))
-            .toEqual(['3', '2', '1']);
     });
 
     it('applies genre and director filters with matching list semantics', () => {

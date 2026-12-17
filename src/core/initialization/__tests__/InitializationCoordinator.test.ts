@@ -67,9 +67,6 @@ const createStoredCredentials = (
             issuedAt: new Date(),
         },
         activeUserId: userId,
-        selectedServerByUserId: {
-            [userId]: { serverId: null, serverUri: null },
-        },
     } satisfies PlexAuthDataV2,
 });
 
@@ -828,6 +825,13 @@ describe('InitializationCoordinator (Plex Home)', () => {
         });
     });
 
+    function makeConnectedCoordinator(overrides: InitializationDependencyOverrides = {}): CoordinatorHarness {
+        const harness = makeCoordinator(overrides);
+        harness.mocks.plexDiscovery.initialize.mockResolvedValue(createSelectedSavedServerRestore());
+        harness.mocks.plexDiscovery.isConnected.mockReturnValue(true);
+        return harness;
+    }
+
     describe('playback runtime module status sequencing', () => {
         const statusLabel = (id: string, status: string): string => `status:${id}:${status}`;
         const initLabel = (id: string): string => `init:${id}`;
@@ -848,7 +852,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
                 'mini-guide-ui',
                 'channel-transition-ui',
             ];
-            const { coordinator, callbacks } = makeCoordinator({ modules: { channelManager: {
+            const { coordinator, callbacks } = makeConnectedCoordinator({ modules: { channelManager: {
                     loadChannels: jest.fn(async () => {
                         order.push(initLabel('channel-manager'));
                         return { kind: 'absent', generation: 1, revision: 1 };
@@ -885,7 +889,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
                 order.push(statusLabel(id, status));
             });
 
-            await coordinator.runStartup(STARTUP_PHASE.RESUME_RUNTIME_MODULES);
+            await coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
 
             for (const id of wrappedModuleIds) {
                 const initializingIndex = requireOrderIndex(order, statusLabel(id, 'initializing'));
@@ -906,7 +910,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
         it('reports later runtime load times from the shared playback-runtime start time', async () => {
             let now = 1000;
             const dateNowSpy = jest.spyOn(Date, 'now').mockImplementation(() => now);
-            const { coordinator, callbacks } = makeCoordinator({ modules: { channelManager: {
+            const { coordinator, callbacks } = makeConnectedCoordinator({ modules: { channelManager: {
                     loadChannels: jest.fn().mockResolvedValue({ kind: 'absent', generation: 1, revision: 1 }),
                     getCurrentChannel: jest.fn().mockReturnValue(null),
                     getAllChannels: jest.fn().mockReturnValue([]),
@@ -921,7 +925,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
                 } as unknown as InitializationDependencies['overlays']['miniGuide'] } });
 
             try {
-                await coordinator.runStartup(STARTUP_PHASE.RESUME_RUNTIME_MODULES);
+                await coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
             } finally {
                 dateNowSpy.mockRestore();
             }
@@ -935,9 +939,9 @@ describe('InitializationCoordinator (Plex Home)', () => {
         });
 
         it('keeps channel scheduler disabled without initialization ceremony when missing', async () => {
-            const { coordinator, callbacks } = makeCoordinator();
+            const { coordinator, callbacks } = makeConnectedCoordinator();
 
-            await coordinator.runStartup(STARTUP_PHASE.RESUME_RUNTIME_MODULES);
+            await coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
 
             expect(callbacks.status.updateModuleStatus).toHaveBeenCalledWith('channel-scheduler', 'disabled');
             expect(callbacks.status.updateModuleStatus).not.toHaveBeenCalledWith('channel-scheduler', 'initializing');
@@ -950,7 +954,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
         });
 
         it('does not publish statuses for missing optional runtime modules', async () => {
-            const { coordinator, callbacks } = makeCoordinator();
+            const { coordinator, callbacks } = makeConnectedCoordinator();
             const missingOptionalIds = [
                 'channel-manager',
                 'video-player',
@@ -961,7 +965,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
                 'channel-transition-ui',
             ];
 
-            await coordinator.runStartup(STARTUP_PHASE.RESUME_RUNTIME_MODULES);
+            await coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
 
             for (const id of missingOptionalIds) {
                 expect(callbacks.status.updateModuleStatus).not.toHaveBeenCalledWith(id, 'initializing');
@@ -975,13 +979,13 @@ describe('InitializationCoordinator (Plex Home)', () => {
         });
 
         it('does not publish ready when a wrapped runtime initializer throws', async () => {
-            const { coordinator, callbacks } = makeCoordinator({ overlays: { playerOsd: {
+            const { coordinator, callbacks } = makeConnectedCoordinator({ overlays: { playerOsd: {
                     initialize: jest.fn(() => {
                         throw new Error('osd failed');
                     }),
                 } as unknown as InitializationDependencies['overlays']['playerOsd'] } });
 
-            await expect(coordinator.runStartup(STARTUP_PHASE.RESUME_RUNTIME_MODULES)).rejects.toThrow('osd failed');
+            await expect(coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION)).rejects.toThrow('osd failed');
 
             expect(callbacks.status.updateModuleStatus).toHaveBeenCalledWith('player-osd-ui', 'initializing');
             expect(callbacks.status.updateModuleStatus).not.toHaveBeenCalledWith(
@@ -1002,14 +1006,14 @@ describe('InitializationCoordinator (Plex Home)', () => {
                     order.push('request-media-session');
                 }),
             } as unknown as InitializationDependencies['modules']['videoPlayer'];
-            const { coordinator, callbacks } = makeCoordinator({ modules: { videoPlayer } });
+            const { coordinator, callbacks } = makeConnectedCoordinator({ modules: { videoPlayer } });
             callbacks.status.updateModuleStatus.mockImplementation((id: string, status: string) => {
                 if (id === 'video-player' && status === 'ready') {
                     order.push('video-player-ready');
                 }
             });
 
-            await coordinator.runStartup(STARTUP_PHASE.RESUME_RUNTIME_MODULES);
+            await coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
 
             expect(order).toEqual([
                 'video-player-initialize',
@@ -1132,7 +1136,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
         plexAuth.validateToken.mockResolvedValue(true);
 
         let releaseDiscoveryInitialize: (() => void) | null = null;
-        plexDiscovery.initialize.mockImplementation(
+        plexDiscovery.initialize.mockResolvedValue(createSelectedSavedServerRestore()).mockImplementationOnce(
             () =>
                 new Promise<ReturnType<typeof createSelectedSavedServerRestore>>((resolve) => {
                     releaseDiscoveryInitialize = (): void => resolve(createSelectedSavedServerRestore());
@@ -1148,7 +1152,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
         });
 
         const firstRunPromise = coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
-        const queuedRunPromise = coordinator.runStartup(STARTUP_PHASE.RESUME_EPG_ONLY);
+        const queuedRunPromise = coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
         void queuedRunPromise.then(() => {
             setupEventWiringWasCompleteWhenQueuedResolved = setupEventWiringCompleted;
         });
@@ -1163,6 +1167,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
         await firstRunPromise;
         await queuedRunPromise;
 
+        expect(plexDiscovery.initialize).toHaveBeenCalledTimes(2);
         expect(setupEventWiringCompleted).toBe(true);
         expect(setupEventWiringWasCompleteWhenQueuedResolved).toBe(true);
     });
@@ -1212,7 +1217,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
             coordinator,
             callbacks,
             mocks: { plexAuth },
-        } = makeCoordinator({ modules: { channelManager: {
+        } = makeConnectedCoordinator({ modules: { channelManager: {
                 loadChannels: jest.fn(() => new Promise<void>((resolve) => {
                     releaseLoad = resolve;
                 })),
@@ -1229,7 +1234,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
             },
         });
 
-        const startup = coordinator.runStartup(STARTUP_PHASE.RESUME_RUNTIME_MODULES, {
+        const startup = coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION, {
             signal: caller.signal,
         });
         await flushUntil(() => releaseLoad !== null);
@@ -1260,7 +1265,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
 
         const firstRun = coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
         const queuedRun = coordinator.runStartup(
-            STARTUP_PHASE.RESUME_EPG_ONLY,
+            STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION,
             { signal: controller.signal }
         );
 
@@ -1317,7 +1322,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
         await validateTokenStarted;
 
         const queuedRun = coordinator.runStartup(
-            STARTUP_PHASE.RESUME_EPG_ONLY,
+            STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION,
             { signal: controller.signal }
         );
         const firstRunExpectation = expect(firstRun).rejects.toBe(abortReason);
@@ -1382,9 +1387,9 @@ describe('InitializationCoordinator (Plex Home)', () => {
         }
         expect(releaseAuthValidation).toBeTruthy();
 
-        const signalLessQueuedRun = coordinator.runStartup(STARTUP_PHASE.RESUME_EPG_ONLY);
+        const signalLessQueuedRun = coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
         const signalOwnedQueuedRun = coordinator.runStartup(
-            STARTUP_PHASE.RESUME_EPG_ONLY,
+            STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION,
             { signal: controller.signal }
         );
 
@@ -1408,14 +1413,14 @@ describe('InitializationCoordinator (Plex Home)', () => {
 
     it('reports abort-like startup failures when no caller signal requested cancellation', async () => {
         const abortError = new DOMException('internal channel load abort', 'AbortError');
-        const { coordinator, callbacks } = makeCoordinator({ modules: { channelManager: {
+        const { coordinator, callbacks } = makeConnectedCoordinator({ modules: { channelManager: {
                 loadChannels: jest.fn().mockRejectedValue(abortError),
                 getCurrentChannel: jest.fn().mockReturnValue(null),
                 getAllChannels: jest.fn().mockReturnValue([]),
             } as unknown as InitializationDependencies['modules']['channelManager'] } });
 
         await expect(
-            coordinator.runStartup(STARTUP_PHASE.RESUME_RUNTIME_MODULES)
+            coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION)
         ).rejects.toBe(abortError);
 
         expect(callbacks.errors.handleGlobalError).toHaveBeenCalledWith(
@@ -1436,7 +1441,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
         const controller = new AbortController();
         const abortReason = new DOMException('server selection hidden', 'AbortError');
         const startupError = new Error('channel load failed after abort');
-        const { coordinator, callbacks } = makeCoordinator({ modules: { channelManager: {
+        const { coordinator, callbacks } = makeConnectedCoordinator({ modules: { channelManager: {
                 loadChannels: jest.fn().mockImplementation(async () => {
                     controller.abort(abortReason);
                     throw startupError;
@@ -1446,7 +1451,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
             } as unknown as InitializationDependencies['modules']['channelManager'] } });
 
         await expect(
-            coordinator.runStartup(STARTUP_PHASE.RESUME_RUNTIME_MODULES, { signal: controller.signal })
+            coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION, { signal: controller.signal })
         ).rejects.toBe(abortReason);
         expect(callbacks.errors.handleGlobalError).not.toHaveBeenCalled();
         expect(coordinator.getRestoreProjection()).toMatchObject({
@@ -1459,7 +1464,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
         const controller = new AbortController();
         const abortReason = new DOMException('server selection hidden', 'AbortError');
         const startupError = new DOMException('internal channel load abort after caller abort', 'AbortError');
-        const { coordinator, callbacks } = makeCoordinator({ modules: { channelManager: {
+        const { coordinator, callbacks } = makeConnectedCoordinator({ modules: { channelManager: {
                 loadChannels: jest.fn().mockImplementation(async () => {
                     controller.abort(abortReason);
                     throw startupError;
@@ -1469,7 +1474,7 @@ describe('InitializationCoordinator (Plex Home)', () => {
             } as unknown as InitializationDependencies['modules']['channelManager'] } });
 
         await expect(
-            coordinator.runStartup(STARTUP_PHASE.RESUME_RUNTIME_MODULES, { signal: controller.signal })
+            coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION, { signal: controller.signal })
         ).rejects.toBe(abortReason);
         expect(callbacks.errors.handleGlobalError).not.toHaveBeenCalled();
     });
@@ -1524,12 +1529,12 @@ describe('InitializationCoordinator (Plex Home)', () => {
             await coordinator.prepareForSelectedServerQuarantine();
             await jest.advanceTimersByTimeAsync(1500);
             expect(epgReadiness.ensureReady).not.toHaveBeenCalled();
-            await expect(coordinator.runStartup(STARTUP_PHASE.RESUME_EPG_ONLY)).rejects.toThrow(
+            await expect(coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION)).rejects.toThrow(
                 'Ordinary startup is unavailable during selected-server recovery.'
             );
 
             coordinator.releaseSelectedServerQuarantine();
-            await expect(coordinator.runStartup(STARTUP_PHASE.RESUME_EPG_ONLY)).resolves.toBeUndefined();
+            await expect(coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION)).resolves.toBeUndefined();
         } finally {
             jest.useRealTimers();
         }
@@ -1773,30 +1778,30 @@ describe('InitializationCoordinator (Plex Home)', () => {
         });
 
         it.each(['absent', 'valid-empty'] as const)('routes %s to first-use setup without tuning', async (kind) => {
-            const { coordinator, callbacks, mocks: { navigation } } = makeCoordinator({ modules: {
-                channelManager: { getLastLoadOutcome: jest.fn(() => load(kind)) } as unknown as InitializationDependencies['modules']['channelManager'],
+            const { coordinator, callbacks, mocks: { navigation } } = makeConnectedCoordinator({ modules: {
+                channelManager: { loadChannels: jest.fn(async () => load(kind)), getLastLoadOutcome: jest.fn(() => load(kind)) } as unknown as InitializationDependencies['modules']['channelManager'],
             } });
-            await coordinator.runStartup(STARTUP_PHASE.RESUME_EPG_ONLY);
+            await coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
             expect(navigation.replaceScreen).toHaveBeenCalledWith('channel-setup');
             expect(callbacks.state.setReady).toHaveBeenCalledWith(true);
             expect(coordinator.getRestoreProjection()).toMatchObject({ outcome: kind, channelCount: kind === 'valid-empty' ? 0 : null });
         });
 
         it.each(['readable', 'readable-degraded'] as const)('routes %s to untuned Guide after Guide readiness', async (kind) => {
-            const { coordinator, callbacks, mocks: { navigation } } = makeCoordinator({ modules: {
-                channelManager: { getLastLoadOutcome: jest.fn(() => load(kind)) } as unknown as InitializationDependencies['modules']['channelManager'],
+            const { coordinator, callbacks, mocks: { navigation } } = makeConnectedCoordinator({ modules: {
+                channelManager: { loadChannels: jest.fn(async () => load(kind)), getLastLoadOutcome: jest.fn(() => load(kind)) } as unknown as InitializationDependencies['modules']['channelManager'],
             } });
             callbacks.status.getModuleStatus.mockReturnValue('ready');
-            await coordinator.runStartup(STARTUP_PHASE.RESUME_EPG_ONLY);
+            await coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION);
             expect(navigation.replaceScreen).toHaveBeenCalledWith('guide');
             expect(coordinator.getRestoreProjection()).toMatchObject({ outcome: kind, channelCount: 2, requiredComplete: true });
         });
 
         it.each(['unreadable', 'unsupported', 'read-failed'] as const)('blocks %s and exposes only safe recovery actions', async (kind) => {
-            const { coordinator, callbacks, mocks: { navigation } } = makeCoordinator({ modules: {
-                channelManager: { getLastLoadOutcome: jest.fn(() => load(kind)) } as unknown as InitializationDependencies['modules']['channelManager'],
+            const { coordinator, callbacks, mocks: { navigation } } = makeConnectedCoordinator({ modules: {
+                channelManager: { loadChannels: jest.fn(async () => load(kind)), getLastLoadOutcome: jest.fn(() => load(kind)) } as unknown as InitializationDependencies['modules']['channelManager'],
             } });
-            await expect(coordinator.runStartup(STARTUP_PHASE.RESUME_EPG_ONLY)).rejects.toMatchObject({
+            await expect(coordinator.runStartup(STARTUP_PHASE.RESUME_AFTER_SERVER_SELECTION)).rejects.toMatchObject({
                 name: 'StartupRestoreBlockedError', outcome: { kind },
             });
             expect(navigation.replaceScreen).not.toHaveBeenCalledWith('guide');

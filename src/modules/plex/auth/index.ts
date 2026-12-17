@@ -2,8 +2,6 @@ export { PlexAuth, PlexApiError } from './PlexAuth';
 export type {
     IPlexAuth,
     PlexAuthConfig,
-    PlexPublicJwk,
-    PlexDeviceKey,
     PlexPinRequest,
     PlexPinCancellationResult,
     PlexAuthToken,

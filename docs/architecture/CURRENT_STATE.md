@@ -45,7 +45,9 @@ If another architecture doc disagrees with this one, update the other doc or arc
 
 - focused owner for lazy-screen port assembly at the app-shell boundary
 - builds screen-specific port contracts for deferred screens while delegating runtime operations through app-shell-owned runtime port contracts (`AppShellRuntimeContracts`)
-- owns the app-shell/server-select projection of selected-server results; success preserves only the exact persistence and EPG-refresh outcome in the app-shell-owned contract without importing the core `OrchestratorServerSelectionResult`
+- exposes only the `ServerSelectionResult` in `src/shared/serverSelection.ts` through
+  the server-select port. The projection rejects unknown outcomes and excludes
+  transaction internals.
 - owns the channel-setup screen's selected-server projection as runtime state (`getSelectedServerId`) only; channel setup UI must not construct `ServerSelectionStore` or consume selected-server storage-key getters
 - keeps `src/App.ts` at composition wiring by replacing the previous inline lazy-screen runtime object-literal assembly
 
@@ -95,16 +97,34 @@ If another architecture doc disagrees with this one, update the other doc or arc
 
 ### `src/core/server-selection/`
 
-- focused server-selection collaborators shared between app shell and orchestrator
-- `ServerSelectionCoordinator` serializes select and clear commands on one tail. `selectServer()` retains the exact discovery receipt plus opaque persistence evidence across every continuation, suspends/drains ordinary tuning before scope work, and is the sole production constructor of `{ kind: 'selected', persistedSelection, epgRefresh }`. Caller cancellation remains authoritative through preparation; after commit starts, routing is guarded by auth plus selected-scope authority so the successful screen transition cannot cancel itself. Clear captures the prior scope, persists the unselected candidate before discovery mutation, rolls back through the same proof/quarantine path if discovery clear fails, and completes the coherent unselected runtime restoration before the command settles. Unselected server-select presentation is published only after restoration proof and runtime resume, so navigation-triggered discovery cannot retroactively invalidate a committed rollback; successful quarantine Retry returns presentation intent for the app shell to publish only after dismissing its blocking modal
-- app-shell/server-select callers consume the narrowed app-shell result owned by `src/core/app-shell/runtime/AppShellRuntimeContracts.ts` and adapted through `src/core/app-shell/deferred-screens/AppLazyScreenPortFactory.ts`
-- `SelectedServerPersistenceAdapter` owns strict opaque evidence for selected or cleared candidate persistence and exact selected/unselected rollback proof. Evidence rejects port, active-profile, token/user identity, device-key, other-user selection, and partial-pair drift while allowing validation-owned refreshes of non-identity token metadata
-- rollback restores discovery first for a fresh selected or unselected receipt, then proves persistence and runs the matching runtime restoration. Retained discovery snapshots remain reusable for Retry only within their original storage/profile namespace; a real namespace change permanently invalidates them. Failure enters `SelectedServerQuarantineRecoveryState`, keeps tuning/resolution suspended, blocks further selection, and exposes awaited Retry/Exit command state; protected-modal presentation and navigation policy remain outside this owner
-- `OrchestratorServerSelectionRuntime` directly composes the ordered persisted-selection then discovery clear command; selected startup, EPG mapping, and rollback remain in their existing owners
+- [ServerSelectionCoordinator](../../src/core/server-selection/ServerSelectionCoordinator.ts)
+  serializes select and clear. It captures the credential port, account and active
+  token identities, user and discovery snapshot before asynchronous work.
+  A negative probe leaves the prior selection and tuning intact.
+- After a positive probe, initialization validates credentials before the server
+  preference changes. A managed-profile fallback retires the old runtime and
+  returns to profile selection. Metadata refresh can preserve identity.
+  Ordinary tuning drains before mutation. Discovery writes and reads back the
+  scoped ID before publishing live state, events or a receipt. An unavailable
+  prior read blocks the transaction.
+- The pending startup listener ignores a connection published by the active
+  selection. A distinct newer startup can still supersede it. Caller cancellation
+  guards preparation. Commit uses startup, auth and discovery authority so
+  successful routing can hide its initiating screen.
+- On ambiguous or post-mutation failure, restore the scoped preference and
+  matching runtime under a fresh receipt. A saved-only snapshot restores the ID
+  while disconnected. Incoherent live state, namespace changes and unproven
+  restoration fail closed. Quarantine suspends tuning until verified Retry or
+  Exit. Publish the selector only after restoration and runtime resume. Retry
+  leaves presentation to the shell after the blocking modal closes.
+- `ServerSelectionResult` in `src/shared/serverSelection.ts` carries either
+  `selected` with `epgRefresh` or `selection_failed` with `reason`.
+  [Plex discovery](../api/plex-integration.md#server-discovery-iplexserverdiscovery)
+  owns the scoped key, receipts and health reporting.
 
 ### `src/Orchestrator.ts`
 
-- thin public runtime entry barrel
+- exposes module status, readiness, current screen and Guide controls to bootstrap. Authoring and restore operations stay on internal shell ports.
 - re-exports only `AppOrchestrator`, `AppOrchestratorRuntime`, `ModuleStatus`, and `PlaybackInfoSnapshot` for app/test import stability
 - does not re-export lifecycle error taxonomy or internal core/channel-setup owners; import those from their owning modules
 
@@ -132,7 +152,7 @@ If another architecture doc disagrees with this one, update the other doc or arc
 
 - owns coordinator assembly input construction, required-module validation before coordinator creation, and explicit coordinator construction order
 - exposes the typed assembly input seam used by `AppOrchestrator` without no-op module fallbacks or scattered non-null assertions
-- delegates feature-family coordinator construction and assembly projections to sibling owners:
+- sibling assembly owners construct final narrow dependencies directly from the validated input, preserving construction order and late bindings in
   `EpgChannelSetupCoordinatorAssembly.ts`, `PlaybackOsdCoordinatorAssembly.ts`,
   `NavigationModalCoordinatorAssembly.ts`, and `NowPlayingDebugCoordinatorAssembly.ts`
 
@@ -189,8 +209,12 @@ after this extraction.
 ### Lifecycle
 
 - `src/modules/lifecycle/`
-- owns lifecycle state, visibility, persistence coordination, and recovery concerns
-- `src/modules/lifecycle/LifecycleStateStore.ts` owns the lifecycle storage key `lineup_app_state` only (versioned lifecycle payload: `userPreferences`, `lastUpdated`) and deletes the bounded cleanup-only keys in `STORAGE_CONFIG.CLEANUP_KEYS` as a helper; it does not own their schemas. Current-version state loads and repairs, older or invalid versions are absent, and future versions are reported as `future-version`, protected from overwrite, and disable the active lifecycle save queue for the remainder of the session; explicit lifecycle-state removal reports success so a later session can safely resume saving.
+- owns phase transitions, serialized visibility changes, relaunch, passive
+  browser network availability, bounded callbacks and listener disposal.
+  Server reachability comes from Plex operations.
+- Settings stores and channel persistence own their respective saves. Tuning
+  publishes the current channel through ChannelManager. Lifecycle leaves any
+  historical `lineup_app_state` value untouched.
 
 ### Navigation
 
@@ -215,7 +239,10 @@ after this extraction.
 - `src/modules/plex/stream/`
 - owns Plex-facing auth, discovery, library metadata, and stream/subtitle policy
 - `src/modules/plex/discovery/PlexDiscoverySelectionContext.ts` owns discovery-local monotonic context validity, per-invocation latest-selection authority, snapshot lineage, and opaque selected/restored-scope receipts with discovery-owned invalidation signals. `PlexDiscoverySelectionState.ts` owns receipt-aware selected-state commit, snapshot restore, current-receipt capture, clear ordering, and synchronous listener gates; `PlexServerDiscovery` delegates those transitions while capturing or advancing discovery authority for selection, initialization, and storage/profile transitions. Supersession is a typed discovery rejection exposed only through its public error and narrow predicate, while callers retain no counter, receipt construction, or mutation authority.
-- selected-server mutation order remains state, selected-id storage, `serverChange`, `connectionChange`, health storage, then success. Each suffix is context-guarded, including synchronous listener re-entry; caller abort is observed before selection-context validity, and standalone connection-probe contracts are unchanged.
+- Selection verifies the scoped preference before live state, `serverChange`,
+  `connectionChange`, health and receipt publication. Each step checks authority
+  across synchronous listener re-entry. Sign-out invalidates the prior discovery
+  scope even when removal of the preference fails.
 - `PlexServerDiscovery` retains each plex.tv resource's opaque, user-scoped PMS
   access token in memory, owns selected-server PMS header/token projection, and owns
   guarded resource-token refresh. Cloud credential changes invalidate cached
@@ -284,11 +311,9 @@ after this extraction.
   `src/modules/scheduler/scheduler/programIdentity.ts` owns scheduled-program
   occurrence identity construction/comparison for cross-module runtime callers
   such as playback recovery and orchestrator start/retry guards.
-  `src/modules/scheduler/scheduler/ShuffleGenerator.ts` still adapts seeded
-  shuffle for scheduler injection, `ScheduleCalculator.ts` keeps the
-	  scheduler-specific injected shuffler seam, and
-	  `channel-manager/resolution/ContentSelectionPolicy.ts` keeps content-level
-	  random playback mode.
+  `src/modules/scheduler/scheduler/ShuffleGenerator.ts` supplies the
+  shuffler to the daily schedule calculation. The manager caches the original
+  items and their channel snapshot. Directory health uses the item count.
 - channel-domain persistence ownership (including selected/current channel
 	  state) stays in `src/modules/scheduler/channel-manager/persistence/ChannelPersistenceStore.ts`;
 	  `src/modules/scheduler/channel-manager/persistence/ChannelRepository.ts` is a thin
@@ -315,9 +340,7 @@ after this extraction.
 	  cache/in-flight coalescing under opaque entry/waiter authorities from
 	  `resolution/SourceResolutionEntryAuthority.ts`, `resolution/ContentItemMapper.ts` owns Plex item mapping and
 	  media metadata normalization, and `resolution/ContentSelectionPolicy.ts` owns filtering,
-	  sorting, content-level random playback mode, and delegation to the shared
-	  scheduler playback-ordering owner for common sequential/shuffle/block
-	  ordering
+	  sorting and selection before scheduling
 - Shared source producers retain the common resolution scope; individual and
   mixed-parent callers own only waiter cancellation. A final departing waiter
   retires its producer, and retired producers remain tracked until settlement.
@@ -331,7 +354,12 @@ after this extraction.
   repair because channel identity, persistence, and event publication share its
   state authority. Only a confirmed missing collection, a complete same-library
   listing with one exact-name replacement, and usable filtered content permit a
-  persisted key replacement. Schedule-only/background resolution remains
+  persisted key replacement. Require a 404 on the old key, its absence from
+  the listing and a case-sensitive match for a top-level collection. Preserve
+  channel identity, ordering, anchor, seeds, filters and playback settings.
+  Empty results, mixed children, missing library identity, cancellation and
+  transport or auth failures never authorize rebinding. Check scope and edits
+  before persistence and publication. Schedule-only/background resolution remains
   nonmutating; it does not repair saved channel references.
   Resolved channel content carries an owned channel snapshot, including any
   completed reference repair. Guide uses that snapshot for schedule generation,
@@ -346,7 +374,11 @@ after this extraction.
 ### Player
 
 - `src/modules/player/`
-- owns playback runtime, subtitle attachment/conversion, keep-alive, and player recovery behavior
+- `VideoPlayer` owns source activation, sidecar lifetime, audio selection and
+  readiness for both initial load and retry. `RetryManager` bounds attempts
+  and backoff. PlaybackRuntimeController supplies current permission for
+  reactivation, including explicit resume after interruption. A new descriptor
+  starts a fresh budget. An HLS audio change requires a real native switch.
 - `src/modules/player/recovery/PreparedPlaybackStream.ts` owns matching stream
   decision/descriptor preparation and active-session-safe cleanup without publishing
   global state. `PlaybackRecoveryManager` composes that owner; the priority-one
@@ -375,9 +407,7 @@ after this extraction.
 - `src/core/channel-setup/persistence/ChannelSetupRecordStore.ts`
 - `src/modules/plex/auth/PlexAuth.ts`
 - `src/modules/plex/auth/clientIdentifier.ts`
-- `src/utils/persistenceWarningBackoffPolicy.ts` owns shared persistence-warning
-  timing/backoff/reset mechanics for lifecycle and scheduler callers; the
-  callers keep their warning payload schemas.
+- `src/utils/persistenceWarningBackoffPolicy.ts` owns channel-save warning backoff and reset timing.
 - these are the current designated owners for storage-backed state
 - `src/modules/ui/settings/SettingsStore.ts` is a UI-facing facade; it translates typed owner-write outcomes into normalized setting targets while controls own optimistic rollback and accessible inline failure status. Runtime setting effects are applied only after persistence succeeds.
 - `src/modules/settings/PlaybackSettingsStore.ts` owns target-aware, two-key HDR fallback writes and exact compensation/effective-mode reporting while preserving force-before-smart read precedence.
@@ -402,12 +432,17 @@ after this extraction.
 - `src/modules/debug/DebugOverridesStore.ts` is the canonical owner for the `lineup_debug_epg` flag
 - `src/modules/settings/EpgPreferencesStore.ts` owns global EPG display preferences plus the server/user-scoped selected-library filter key family configured by `OrchestratorStorageContext`; selected-library filter reads/writes fail closed when that scope is unavailable
 - `src/core/channel-setup/persistence/ChannelSetupRecordStore.ts` owns only the persisted setup-record family `lineup_channel_setup_v3:${serverId}:${activeUserId}` and returns typed completion persistence results instead of treating durable writes as void side effects
-- `src/modules/plex/auth/PlexAuth.ts` owns credential persistence events; selected-server metadata persistence uses `storeCredentials(..., { emitAuthChange: false })` so server-map writes do not impersonate token/profile auth mutations
+- `PlexAuth` owns credential events and version-2 envelope serialization.
+  Legacy server maps and device keys are ignored on read and omitted on the next
+  credential write. The separate scoped selection remains authoritative.
 - `src/core/orchestrator/AppOrchestrator.ts` owns the shared identity-scoped runtime reset path after successful selected-server clear, sign-out, and profile switch; the path clears in-memory ChannelManager state, EPG schedule caches/rows, and playback identity state where applicable without deleting persisted channel data
 - `src/core/channel-setup/build/ChannelSetupBuildScratchStore.ts` owns temporary Channel Setup build-key lifecycle (`lineup_channels_build_tmp_v1:*`, `lineup_current_channel_build_tmp_v1:*`)
 - `src/core/channel-setup/build/ChannelSetupBuildCommitter.ts` owns durable channel replacement as the build commit boundary; committed summaries carry explicit commit authority, and aborts observed during the post-commit guide refresh are returned as staged interruptions without rolling back or misreporting saved channels as canceled
 - `src/core/channel-setup/config/normalizeChannelSetupConfig.ts` owns public setup-config normalization for planning, build execution, persistence, and UI session hydration; callers import the canonical config owner directly.
 - `src/core/channel-setup/workflow/ChannelSetupScreenWorkflowPort.ts` owns the screen-facing workflow contract derived from the full workflow port without planner diagnostics
+- `ChannelSetupPlanner` uses one cooperative traversal for generated channels
+  and optional diagnostics. Configure reports capped candidate totals and the
+  number excluded at allocation, independently of later Apply skips.
 - `src/core/channel-setup/planning/ChannelSetupPlanningService.ts` owns plan/review composition and uses `ChannelSetupFacetSnapshotLoader` as its internal facet-snapshot collaborator; collection/playlist facet failures remain partial-warning enrichment failures, while enabled native tag directory/count failures remain blocking or slow planning-boundary failures
 - `src/core/channel-setup/ChannelSetupCoordinator.ts` consumes typed seams for record persistence (`ChannelSetupRecordStore`) and build-scratch cleanup (`ChannelSetupBuildScratchStore`); composition-root wiring no longer forwards raw setup-record storage callbacks
 - core and channel-setup callers import owning leaf modules directly; there are no empty root/package barrels

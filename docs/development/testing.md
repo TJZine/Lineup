@@ -135,22 +135,13 @@ npm run test:timings:tools
 
 `npm run verify` includes a low global regression floor for the product/runtime Jest surface so accidental large drops fail early. The thresholds are intentionally below the current baseline, and coverage collection excludes declaration, type-only, interface-only, or contract-only files that do not carry runtime behavior.
 
-## Anti-Pattern Policy
+## Test behavior and timing
 
-- Product/runtime `*.test.ts`/`*.test.tsx` suites and Jest-owned helper, fixture,
-  mock, setup, and utility files under `__tests__` may not use Promise-backed
-  `setTimeout` or `setInterval` sleeps, including timer property/element access and
-  local callback wrappers. The separately verified `src/__tests__/tools/**` surface
-  is excluded.
-- Tests use public seams rather than asserted private property/element access,
-  including assertion aliases. The one retained exception is the exact
-  `store._loadedRangeKeyByChannel` assertion in `EPGScheduleCacheStore.test.ts`.
-- `flushPromisesAndMacrotask` owns the real-macrotask flush exception, while
-  `withTestTimeout` owns the bounded diagnostic-timeout exception. Fake-timer helper
-  self-tests remain ordinary focused coverage and grant no broader permission for
-  real-time waits.
-- Use `jest.useFakeTimers()` with explicit advancement (`advanceTimersByTime`, `runOnlyPendingTimers`) or existing async helpers before considering any new wait pattern.
-- Policy enforcement runs via `src/__tests__/policy/AntiPatterns.policy.test.ts`.
+Exercise public operations and their observable effects. Check implementation state
+only when it establishes a distinct property, such as physical cache eviction.
+Drive timers deterministically with Jest fake timers and explicit advancement.
+Use the existing async flush and bounded diagnostic helpers when needed. Avoid
+real-time sleeps and private probes that couple tests to incidental structure.
 
 ### Console output during tests
 

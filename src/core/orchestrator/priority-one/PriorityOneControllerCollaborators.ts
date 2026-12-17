@@ -179,7 +179,6 @@ function createPlaybackRuntimeDeps(
         schedulerRuntime: input.schedulerRuntime,
         playerEvents: input.playerEvents,
         uiRuntime: input.uiRuntime,
-        saveLifecycleState: (): Promise<void> => input.modules.lifecycle.saveState(),
         reconcileSleepExpiration: input.playback.reconcileSleepExpiration,
         stopPlayback: input.playback.stopPlayback,
         hasSelectedChannel: (): boolean => {

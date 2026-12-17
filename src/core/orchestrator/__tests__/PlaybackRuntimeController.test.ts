@@ -61,7 +61,6 @@ const makeDeps = (
     uiRuntime: {
         handleGlobalError: jest.fn(),
     },
-    saveLifecycleState: jest.fn().mockResolvedValue(undefined),
     reconcileSleepExpiration: jest.fn().mockReturnValue(false),
     stopPlayback: jest.fn(),
     hasSelectedChannel: jest.fn().mockReturnValue(true),
@@ -98,6 +97,24 @@ const makeRouteHandler = (runtime: PlaybackRuntimeController): NavigationScreenE
     } as unknown as ConstructorParameters<typeof NavigationScreenEffectsHandler>[1], jest.fn());
 
 describe('PlaybackRuntimeController', () => {
+    it('ties native retry permission to current recovery admission', () => {
+        const runtime = new PlaybackRuntimeController(makeDeps());
+        expect(runtime.captureNativeRetryPermission()).toBeNull();
+
+        const tuned = runtime.beginIntentionalTune('channel-1');
+        runtime.finishIntentionalTune(tuned);
+        const canResume = runtime.captureNativeRetryPermission();
+        expect(canResume?.()).toBe(true);
+
+        runtime.setIntent('paused');
+        expect(canResume?.()).toBe(false);
+        expect(runtime.captureNativeRetryPermission()).toBeNull();
+
+        runtime.beginIntentionalTune('channel-2');
+        expect(runtime.captureNativeRetryPermission()).toBeNull();
+        expect(canResume?.()).toBe(false);
+    });
+
     it.each(['missing', 'failed', 'canceled'] as const)(
         'keeps the retained channel usable after a %s tune through the real command boundary', async (failure) => {
             const deps = makeDeps();
